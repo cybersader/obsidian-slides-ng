@@ -106,7 +106,7 @@ export function applyElementAnnotations(html: string): string {
     changed = false;
     iterations++;
     out = out.replace(
-      /(<\/[a-zA-Z][\w-]*>|<(?:img|br|hr|input)\b[^>]*\/?>)\s*<!--\s*element\s+([^-][\s\S]*?)\s*-->/g,
+      /(<\/[a-zA-Z][\w-]*>|<(?:img|br|hr|input)\b[^>]*\/?>)\s*<!--\s*element:?\s+([^-][\s\S]*?)\s*-->/g,
       (_match, prevClose: string, attrBody: string) => {
         changed = true;
         const attrs = parseAttrString(attrBody);
@@ -141,7 +141,7 @@ function collapseElementSentinels(html: string): string {
   // Paired elements: find the matching open tag of the immediately-
   // preceding closed element and merge attributes into it.
   out = out.replace(
-    /(<([a-zA-Z][\w-]*)([^>]*)>(?:[\s\S]*?)<\/\2>)\s*__SLIDES_NG_ELEMENT_ANNOTATION__(\{[\s\S]*?\})__END__/g,
+    /(<([a-zA-Z][\w-]*)\b([^>]*)>(?:(?!<\/\2>)[\s\S])*<\/\2>)\s*__SLIDES_NG_ELEMENT_ANNOTATION__(\{[\s\S]*?\})__END__/g,
     (_match, elementHtml: string, tag: string, existingAttrs: string, attrsJson: string) => {
       const attrs = JSON.parse(attrsJson) as AttrMap;
       const updatedOpen = mergeOpenTag(`<${tag}${existingAttrs}>`, attrs);

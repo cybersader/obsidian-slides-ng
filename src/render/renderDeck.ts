@@ -7,7 +7,7 @@ import {
 } from "./revealTemplate";
 export type { DeckRenderOptions } from "./revealTemplate";
 import { highlight } from "./shiki";
-import { applyClickReveals } from "./clickReveals";
+import { applyStepTransforms } from "./stepTransforms";
 import { parseLineStep } from "../parser/lineStep";
 import { renderLineStep } from "./lineStepRenderer";
 import { parseMagicMoveKey } from "../parser/magicMoveKey";
@@ -23,7 +23,6 @@ import { splitSlots, hasSlots } from "./slots";
 import { applyLayout } from "./layouts";
 import {
   extractSlideAttrs,
-  applyElementAnnotations,
   renderAttrs,
 } from "../parser/annotations";
 
@@ -528,12 +527,7 @@ function renderSlidePart(
   for (const [name, src] of Object.entries(slotMarkdown)) {
     // Per-slot v-click translation so fragments in `::left::` don't
     // leak into `::right::` and vice versa.
-    let html = md.parse(src, { async: false }) as string;
-    // 3. Element-level `<!-- element attr=val -->` annotations are
-    //    applied after marked has emitted HTML — they fold into the
-    //    previous sibling element.
-    html = applyElementAnnotations(html);
-    slotHtml[name] = applyClickReveals(html);
+    slotHtml[name] = applyStepTransforms(md.parse(src, { async: false }) as string);
   }
 
   // 4. Image-layout support: when `slides-ng-image:` (or the legacy
