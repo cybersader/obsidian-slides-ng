@@ -316,7 +316,11 @@ export function buildIframeHtml(
         const inner = s.verticals
           .map((v) => oneSection(v, "      "))
           .join("\n");
-        return `    <section>\n${inner}\n    </section>`;
+        // Some print layouts keep the stack on one page and stamp this wrapper.
+        const stackNum = s.verticals[0].originalSlideNumber;
+        const stackAttr =
+          typeof stackNum === "number" ? ` data-sng-slide-num="${stackNum}"` : "";
+        return `    <section${stackAttr}>\n${inner}\n    </section>`;
       }
       return oneSection(s, "    ");
     })

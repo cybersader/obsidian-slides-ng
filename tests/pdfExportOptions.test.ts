@@ -705,9 +705,9 @@ Body of slide four.
     expect(html).toContain("Slide Two Vertical Sub");
     expect(html).not.toContain("Slide Three Title");
     expect(html).toContain("Slide Four Title");
-    // Both sub-slides of slide 2 carry original slide number 2; slide 4 carries 4.
+    // The stack wrapper and both sub-slides carry original slide number 2; slide 4 carries 4.
     const num2Matches = html.match(/data-sng-slide-num="2"/g) ?? [];
-    expect(num2Matches.length).toBe(2);
+    expect(num2Matches.length).toBe(3);
     expect(html).toContain('data-sng-slide-num="4"');
     expect(html).toContain("var total = 4;");
   });
