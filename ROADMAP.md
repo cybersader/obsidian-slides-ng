@@ -10,7 +10,7 @@ move between sections as work happens. Released versions live in
 
 - **Reverse follow** — preview → editor cursor. Fires only on horizontal `slidechanged`, never on fragment events (where Slides-Extended jittered)
 - **Presenter overlay tools** — drawing layer, laser pointer, color swatches (Slides-Extended parity)
-- **PDF slide-range** — extend the 0.9.0 modal with a slide-range field so users can print a subset (e.g. `1-5,8` for handouts of the intro + the final summary)
+- **PDF slide-range** — built, not yet released: the PDF export dialog has a "Slides to export" field that takes input such as `1-5,8`
 
 ## Shipped
 
