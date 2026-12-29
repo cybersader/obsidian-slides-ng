@@ -20,6 +20,7 @@ import {
 import { ExportPdfOptionsModal } from "./ExportPdfOptionsModal";
 import { warmHighlighter } from "./render/shiki";
 import { slideIndexFromCursor } from "./parser/slideIndexFromCursor";
+import { parseDeck } from "./parser/parseDeck";
 import { sourceLineForSlide } from "./parser/slideSourceLine";
 import { shouldReverseFollow } from "./parser/reverseFollowDecision";
 import {
@@ -923,10 +924,15 @@ export class SlidesNGView extends ItemView {
     const file = await this.resolveCurrentFile();
     if (!file) return;
     const settings = this.getSettings();
+    const initialMarkdown = await this.app.vault.read(file);
+    const totalSlides = parseDeck(initialMarkdown, file.path, {
+      autoH1Breaks: settings.autoH1Breaks,
+    }).slides.length;
     this.debug?.log("export/pdf/click", { filePath: file.path });
     new ExportPdfOptionsModal(
       this.app,
       settings.defaultTheme,
+      totalSlides,
       (pdfOptions) => {
         if (!pdfOptions) {
           this.debug?.log("export/pdf/cancelled", {});
@@ -983,6 +989,9 @@ export class SlidesNGView extends ItemView {
         if (previewOptions.footerText) merged.forceFooterText = previewOptions.footerText;
         if (previewOptions.notesAlign) merged.forceNotesAlign = previewOptions.notesAlign;
         if (previewOptions.pageOrientation) merged.forcePageOrientation = previewOptions.pageOrientation;
+        if (previewOptions.selectedSlides && previewOptions.selectedSlides.length > 0) {
+          merged.selectedSlides = previewOptions.selectedSlides;
+        }
         const rendered = renderDeckStandalone(markdown, file.path, merged);
         // v0.11.58/v0.11.59: shrink the rendered HTML to fit the
         // preview iframe. CSS `zoom` shrinks the entire page

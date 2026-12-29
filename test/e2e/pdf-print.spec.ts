@@ -203,5 +203,121 @@ describe("slides-ng PDF print export", function () {
       expect(parsed.searchParams.get("print-pdf")).toBe("");
       expect(parsed.searchParams.get("showNotes")).toBe("true");
     });
+
+    it("rejects a bad slide range in the modal, then exports only the chosen slides once fixed", async () => {
+      await loadDeck();
+
+      // Capture existing export files and intercept electron.shell.openExternal
+      // so clicking Export never launches an external browser window during E2E.
+      const beforeExports = await browser.executeObsidian(async ({ app }) => {
+        // @ts-expect-error — Node require is available in the renderer
+        const electron = require("electron");
+        const w = window as unknown as {
+          __sngOrigOpenExternal?: typeof electron.shell.openExternal;
+          __sngOpenedUrls?: string[];
+        };
+        w.__sngOrigOpenExternal = electron.shell.openExternal;
+        w.__sngOpenedUrls = [];
+        electron.shell.openExternal = async (url: string) => {
+          w.__sngOpenedUrls?.push(url);
+          return true;
+        };
+        // @ts-expect-error — adapter.list is internal API
+        const files = (await app.vault.adapter.list("/")).files as string[];
+        return files.filter((p) => p.includes(".slides-ng-export-"));
+      });
+
+      try {
+        await browser.executeObsidian(async ({ app }) => {
+          // @ts-expect-error — internal API
+          await app.commands.executeCommandById("slides-ng:export-for-pdf");
+        });
+
+        const modal = await browser.$(".slides-ng-export-pdf-modal");
+        await modal.waitForExist({ timeout: 3000 });
+
+        const rangeInput = await browser.$(
+          ".slides-ng-export-pdf-modal input.slides-ng-slide-range-input"
+        );
+        const errorEl = await browser.$(
+          ".slides-ng-export-pdf-modal .slides-ng-export-pdf-field-error"
+        );
+        const exportBtn = await browser.$(
+          ".slides-ng-export-pdf-modal button.mod-cta"
+        );
+        await rangeInput.waitForExist({ timeout: 2000 });
+
+        // 1. Type an invalid backwards range and attempt to export.
+        await rangeInput.setValue("5-1");
+        await exportBtn.click();
+
+        await expect(modal.isDisplayed()).resolves.toBe(true);
+        const errText = (await errorEl.getText()).trim();
+        expect(errText).toContain("5-1");
+        expect(errText.toLowerCase()).toContain("backwards");
+        await expect(errorEl.getAttribute("role")).resolves.toBe("alert");
+        await expect(rangeInput.getAttribute("aria-invalid")).resolves.toBe("true");
+
+        if (!existsSync(SCREENSHOT_DIR)) mkdirSync(SCREENSHOT_DIR, { recursive: true });
+        await browser.saveScreenshot(`${SCREENSHOT_DIR}/pdf-export-bad-slide-range.png`);
+
+        // Confirm no export ran while invalid.
+        const openedAfterBad = await browser.execute(() => {
+          const w = window as unknown as { __sngOpenedUrls?: string[] };
+          return (w.__sngOpenedUrls ?? []).length;
+        });
+        expect(openedAfterBad).toBe(0);
+
+        // 2. Replace with a valid range that skips slide 1 ("2, 7").
+        await rangeInput.setValue("2, 7");
+        await expect(errorEl.getText()).resolves.toBe("");
+        await expect(rangeInput.getAttribute("aria-invalid")).resolves.toBeNull();
+
+        await exportBtn.click();
+        await modal.waitForExist({ reverse: true, timeout: 3000 });
+
+        // Wait for the exported HTML file and inspect its contents.
+        const exported = await browser.executeObsidian(
+          async ({ app }, prev: string[]) => {
+            const prevSet = new Set(prev);
+            for (let i = 0; i < 40; i++) {
+              // @ts-expect-error — adapter.list is internal API
+              const after = (await app.vault.adapter.list("/")).files as string[];
+              const fresh = after.filter(
+                (p) => p.includes(".slides-ng-export-") && !prevSet.has(p)
+              );
+              if (fresh.length > 0) {
+                // @ts-expect-error — adapter.read is internal API
+                const html = (await app.vault.adapter.read(fresh[0])) as string;
+                return { path: fresh[0], html };
+              }
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            return null;
+          },
+          beforeExports
+        );
+
+        expect(exported).not.toBeNull();
+        expect(exported!.html).toContain("No localhost. No spawned server.");
+        expect(exported!.html).toContain("no external runtime requirement");
+        expect(exported!.html).not.toContain("A markdown deck rendered inside Obsidian.");
+        expect(exported!.html).not.toContain("Slidev-style click reveals");
+        // Headmatter from slide 1 survives even when slide 1 is excluded.
+        expect(exported!.html).toContain('"transition":"fade"');
+      } finally {
+        await browser.execute(() => {
+          // @ts-expect-error — Node require is available in the renderer
+          const electron = require("electron");
+          const w = window as unknown as {
+            __sngOrigOpenExternal?: typeof electron.shell.openExternal;
+          };
+          if (w.__sngOrigOpenExternal) {
+            electron.shell.openExternal = w.__sngOrigOpenExternal;
+            delete w.__sngOrigOpenExternal;
+          }
+        });
+      }
+    });
   });
 });

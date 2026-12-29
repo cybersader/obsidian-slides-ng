@@ -113,6 +113,12 @@ export interface PdfExportOptions {
    * slide-shaped page. Ignored when pageSize sets explicit paper.
    */
   pageOrientation?: "portrait" | "landscape";
+
+  /**
+   * Optional 1-based top-level slide numbers to include in the PDF export
+   * (sorted and deduplicated). Omitted means all slides.
+   */
+  selectedSlides?: number[];
 }
 
 /**
@@ -492,6 +498,9 @@ export async function exportAndOpenForPdf(
   if (pdfOptions.footerText) merged.forceFooterText = pdfOptions.footerText;
   if (pdfOptions.notesAlign) merged.forceNotesAlign = pdfOptions.notesAlign;
   if (pdfOptions.pageOrientation) merged.forcePageOrientation = pdfOptions.pageOrientation;
+  if (pdfOptions.selectedSlides && pdfOptions.selectedSlides.length > 0) {
+    merged.selectedSlides = pdfOptions.selectedSlides;
+  }
   const result = await exportDeckToFile(app, file, timestamp, merged);
   const suffix = buildPdfUrlSuffix(pdfOptions);
   const opened = await openExternalInBrowser(result.absolutePath, suffix);

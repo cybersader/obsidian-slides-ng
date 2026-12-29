@@ -7,6 +7,7 @@
 
 import { App, DropdownComponent, Modal, Setting } from "obsidian";
 import type { PdfExportOptions } from "./export/exportStandalone";
+import { parseSlideRange } from "./parser/slideRange";
 import { availableThemes } from "./render/revealAssets";
 
 export class ExportPdfOptionsModal extends Modal {
@@ -31,6 +32,14 @@ export class ExportPdfOptionsModal extends Modal {
   private onSubmit: (options: PdfExportOptions | null) => void;
   /** Theme that the deck would render with by default — shown as the active option. */
   private currentTheme: string;
+  /** Total number of top-level slides in the deck (from the real parser). */
+  private totalSlides: number;
+  /** Raw text currently typed in the "Slides to export" input. */
+  private slideRangeText = "";
+  /** Whether the current slide-range text passes validation. */
+  private isSlideRangeValid = true;
+  private slideRangeInputEl?: HTMLInputElement;
+  private slideRangeErrorEl?: HTMLDivElement;
   /**
    * v0.11.57: render-preview callback (unused as of v0.11.61).
    * Kept in the type signature for backwards compat — the modal
@@ -60,6 +69,7 @@ export class ExportPdfOptionsModal extends Modal {
   constructor(
     app: App,
     currentTheme: string,
+    totalSlides: number,
     onSubmit: (options: PdfExportOptions | null) => void,
     renderPreview?: (options: PdfExportOptions, zoom: number) => Promise<string>,
     experimentalIframeEnabled?: boolean
@@ -67,6 +77,7 @@ export class ExportPdfOptionsModal extends Modal {
     super(app);
     this.onSubmit = onSubmit;
     this.currentTheme = currentTheme;
+    this.totalSlides = totalSlides;
     this.renderPreview = renderPreview;
     this.experimentalIframeEnabled = !!experimentalIframeEnabled;
   }
@@ -116,6 +127,36 @@ export class ExportPdfOptionsModal extends Modal {
     const refresh = () => this.schedulePreviewRefresh();
     contentEl.addEventListener("change", refresh);
     contentEl.addEventListener("input", refresh);
+
+    const slideCountWord = this.totalSlides === 1 ? "slide" : "slides";
+    const slideRangeDesc =
+      this.totalSlides > 0
+        ? `Leave empty to export all ${this.totalSlides} ${slideCountWord}, or enter slide numbers and ranges such as 1-5, 8.`
+        : "Leave empty to export all slides, or enter slide numbers and ranges such as 1-5, 8.";
+    const slideRangeErrorId = "slides-ng-pdf-slide-range-error";
+    const slideRangeSetting = new Setting(contentEl)
+      .setName("Slides to export")
+      .setDesc(slideRangeDesc)
+      .addText((t) => {
+        t.setValue(this.slideRangeText)
+          .setPlaceholder("All slides, or 1-5, 8")
+          .onChange((v) => {
+            this.slideRangeText = v;
+            this.validateSlideRange();
+          });
+        t.inputEl.addClass("slides-ng-slide-range-input");
+        this.slideRangeInputEl = t.inputEl;
+      });
+    slideRangeSetting.settingEl.addClass("slides-ng-slide-range-setting");
+    this.slideRangeErrorEl = slideRangeSetting.settingEl.createDiv({
+      cls: "slides-ng-export-pdf-field-error",
+      attr: {
+        id: slideRangeErrorId,
+        role: "alert",
+        "aria-live": "assertive",
+        "aria-atomic": "true",
+      },
+    });
 
     new Setting(contentEl)
       .setName("Layout")
@@ -323,6 +364,10 @@ export class ExportPdfOptionsModal extends Modal {
       this.close();
     });
     submit.addEventListener("click", () => {
+      if (!this.validateSlideRange()) {
+        this.slideRangeInputEl?.focus();
+        return;
+      }
       this.onSubmit(this.options);
       this.close();
     });
@@ -390,6 +435,37 @@ export class ExportPdfOptionsModal extends Modal {
     this.maxPagesSetting?.settingEl.toggleClass("slides-ng-setting-disabled", isNotesEmphasis);
   }
 
+  private validateSlideRange(): boolean {
+    const result = parseSlideRange(this.slideRangeText, this.totalSlides);
+    const errorId = "slides-ng-pdf-slide-range-error";
+    if (result.ok) {
+      this.isSlideRangeValid = true;
+      this.options.selectedSlides = result.slides ?? undefined;
+      if (this.slideRangeErrorEl) {
+        this.slideRangeErrorEl.textContent = "";
+      }
+      if (this.slideRangeInputEl) {
+        this.slideRangeInputEl.removeAttribute("aria-invalid");
+        this.slideRangeInputEl.removeAttribute("aria-describedby");
+        this.slideRangeInputEl.removeAttribute("aria-errormessage");
+        this.slideRangeInputEl.removeClass("slides-ng-input-invalid");
+      }
+      return true;
+    }
+    this.isSlideRangeValid = false;
+    this.options.selectedSlides = undefined;
+    if (this.slideRangeErrorEl) {
+      this.slideRangeErrorEl.textContent = result.error;
+    }
+    if (this.slideRangeInputEl) {
+      this.slideRangeInputEl.setAttribute("aria-invalid", "true");
+      this.slideRangeInputEl.setAttribute("aria-describedby", errorId);
+      this.slideRangeInputEl.setAttribute("aria-errormessage", errorId);
+      this.slideRangeInputEl.addClass("slides-ng-input-invalid");
+    }
+    return false;
+  }
+
   private schedulePreviewRefresh(): void {
     if (!this.previewMockup) return;
     if (this.previewTimer !== null) window.clearTimeout(this.previewTimer);
@@ -400,7 +476,7 @@ export class ExportPdfOptionsModal extends Modal {
         this.previewMockup.appendChild(this.buildMockup());
       }
       // v0.11.62: also refresh the experimental iframe if enabled.
-      if (this.experimentalIframe && this.renderPreview) {
+      if (this.experimentalIframe && this.renderPreview && this.isSlideRangeValid) {
         try {
           const html = await this.renderPreview(this.options, 0.4);
           this.experimentalIframe.srcdoc = html;
@@ -636,6 +712,9 @@ export class ExportPdfOptionsModal extends Modal {
         ? "Document handout"
         : "Slides (page is the slide)";
     const bits = [layoutLabel];
+    if (opts.selectedSlides && opts.selectedSlides.length > 0) {
+      bits.push(`${opts.selectedSlides.length} of ${this.totalSlides} slides`);
+    }
     if (opts.aspectRatio && opts.aspectRatio !== "current") bits.push(opts.aspectRatio);
     if (opts.pageSize && opts.pageSize !== "current") bits.push(opts.pageSize.toUpperCase());
     if (opts.pageMargin && opts.pageMargin !== "normal") bits.push(`${opts.pageMargin} margin`);

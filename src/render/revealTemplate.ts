@@ -40,6 +40,12 @@ export interface SlideHtml {
    * unused on the parent when `verticals` is set.
    */
   verticals?: SlideHtml[];
+  /**
+   * Optional 1-based slide number in the full deck when a PDF slide range
+   * filter is active. Emitted as `data-sng-slide-num` on the `<section>` so
+   * the slide-number stamp keeps original deck numbering.
+   */
+  originalSlideNumber?: number;
 }
 
 export interface DeckRenderOptions {
@@ -128,6 +134,12 @@ export interface DeckRenderOptions {
   forceHideBackgrounds?: boolean;
   /** v0.11.46: stamp "Slide N / M" in the top-right of each page. */
   forceSlideNumberStamp?: boolean;
+  /**
+   * Original full-deck top-level slide count when a PDF slide range is
+   * active. Keeps the slide-number stamp showing each slide's original
+   * number and deck total (e.g. "Slide 8 / 9").
+   */
+  pdfTotalSlides?: number;
   /** v0.11.46: page header text (rendered above slide content). */
   forceHeaderText?: string;
   /** v0.11.46: page footer text. */
@@ -219,6 +231,7 @@ export function buildIframeHtml(
   const forceGrayscale = options.forceGrayscale ?? false;
   const forceHideBackgrounds = options.forceHideBackgrounds ?? false;
   const forceSlideNumberStamp = options.forceSlideNumberStamp ?? false;
+  const pdfTotalSlides = options.pdfTotalSlides;
   const forceHeaderText = options.forceHeaderText ?? "";
   const forceFooterText = options.forceFooterText ?? "";
   const PAGE_SIZE_MAP: Record<string, string> = {
@@ -285,7 +298,11 @@ export function buildIframeHtml(
   const showMenu = !embedded || showMenuEmbedded;
 
   const oneSection = (s: SlideHtml, indent: string): string => {
-    const attrs = s.sectionAttrs ? " " + s.sectionAttrs : "";
+    const origNumAttr =
+      typeof s.originalSlideNumber === "number"
+        ? ` data-sng-slide-num="${s.originalSlideNumber}"`
+        : "";
+    const attrs = (s.sectionAttrs ? " " + s.sectionAttrs : "") + origNumAttr;
     const note = s.noteHtml
       ? `\n${indent}  <aside class="notes">${s.noteHtml}</aside>`
       : "";
@@ -2370,13 +2387,16 @@ ${sectionsHtml}
              * (> section), and pre-wrap states alike, so stamping is
              * timing-independent. */
             var sections = document.querySelectorAll('.reveal .slides > section, .reveal .slides > .pdf-page > section');
-            ${forceSlideNumberStamp ? `var total = 0;
-            for (var st = 0; st < sections.length; st++) if (!slidesNgSectionEmpty(sections[st])) total++;
+            ${forceSlideNumberStamp ? `${typeof pdfTotalSlides === "number" ? `var total = ${pdfTotalSlides};` : `var total = 0;
+            for (var st = 0; st < sections.length; st++) if (!slidesNgSectionEmpty(sections[st])) total++;`}
             var num = 0;
             for (var si = 0; si < sections.length; si++) {
               if (slidesNgSectionEmpty(sections[si])) continue;
               num++;
-              sections[si].setAttribute('data-slide-number', String(num));
+              ${typeof pdfTotalSlides === "number" ? `var origAttr = sections[si].getAttribute('data-sng-slide-num');
+              var displayNum = origAttr ? parseInt(origAttr, 10) : num;
+              if (!Number.isFinite(displayNum)) displayNum = num;` : `var displayNum = num;`}
+              sections[si].setAttribute('data-slide-number', String(displayNum));
               sections[si].setAttribute('data-slide-total', String(total));
               /* v0.11.65: inject a REAL DOM element for the slide-
                * number stamp. The ::before pseudo-element approach
@@ -2388,7 +2408,7 @@ ${sectionsHtml}
               if (!sections[si].querySelector('.slides-ng-slide-number-badge')) {
                 var badge = document.createElement('div');
                 badge.className = 'slides-ng-slide-number-badge';
-                badge.textContent = 'Slide ' + num + ' / ' + total;
+                badge.textContent = 'Slide ' + displayNum + ' / ' + total;
                 /* v0.11.72: badge styling adapts to the layout.
                  *  - notes-emphasis: section is a white page; anchor
                  *    the badge INSIDE the dark slide-card so it sits

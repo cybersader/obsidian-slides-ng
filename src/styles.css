@@ -1440,6 +1440,22 @@
   padding-top: 0.75rem;
   border-top: 1px solid var(--background-modifier-border);
 }
+.slides-ng-slide-range-setting {
+  flex-wrap: wrap;
+}
+.slides-ng-export-pdf-field-error {
+  flex: 1 0 100%;
+  font-size: 0.85em;
+  line-height: 1.4;
+  color: var(--text-error);
+  margin-top: 0.35rem;
+}
+.slides-ng-export-pdf-field-error:empty {
+  margin-top: 0;
+}
+.slides-ng-slide-range-input.slides-ng-input-invalid {
+  border-color: var(--text-error);
+}
 
 /* ===== v0.12.0: snippet reference UI in settings tab ===== */
 .slides-ng-snippet-intro {
