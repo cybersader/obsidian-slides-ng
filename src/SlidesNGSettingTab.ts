@@ -8,9 +8,10 @@ import {
   DEFAULT_SCENES,
   SPEAKER_PANEL_LABELS,
   DEFAULT_SPEAKER_PANEL_VISIBILITY,
+  DEFAULT_SPEAKER_PANEL_ORDER,
 } from "./settings";
 import { DEFAULT_SETTINGS } from "./settings";
-import type { SceneDefinition, SpeakerPanelId } from "./settings";
+import type { SceneDefinition } from "./settings";
 import { availableThemes } from "./render/revealAssets";
 import { KNOWN_LAYOUTS } from "./render/layouts";
 import { TEMPLATES } from "./templates";
@@ -516,17 +517,7 @@ export class SlidesNGSettingTab extends PluginSettingTab {
       .setDesc(
         "Toggle individual panels in the speaker view. Hidden panels can be re-enabled here at any time. Reopen the speaker view to apply changes."
       );
-    const panelIds: SpeakerPanelId[] = [
-      "status",
-      "controls",
-      "timer",
-      "nextLine",
-      "visualNext",
-      "scenes",
-      "notes",
-      "picker",
-    ];
-    for (const id of panelIds) {
+    for (const id of DEFAULT_SPEAKER_PANEL_ORDER) {
       new Setting(containerEl)
         .setName(SPEAKER_PANEL_LABELS[id])
         .addToggle((t) => {

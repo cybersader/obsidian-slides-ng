@@ -14,7 +14,11 @@ import {
 import { checkPdfExportContrast } from "./export/contrastCheck";
 import { buildImageDataUriResolver } from "./export/imageDataUris";
 import { SlidesNGSettingTab } from "./SlidesNGSettingTab";
-import { DEFAULT_SETTINGS, type SlidesNGSettings } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSpeakerPanelOrder,
+  type SlidesNGSettings,
+} from "./settings";
 import { ExportPdfOptionsModal } from "./ExportPdfOptionsModal";
 import { openSnippetInsertModal } from "./SnippetInsertModal";
 import { DebugLog } from "./utils/debug";
@@ -340,6 +344,11 @@ export default class SlidesNGPlugin extends Plugin {
     if (this.settings.codeBlockMaxHeight === "60vh") {
       this.settings.codeBlockMaxHeight = DEFAULT_SETTINGS.codeBlockMaxHeight;
     }
+    // v0.10.3 retired `nextLine`; drop any retired/unknown panel IDs from
+    // saved orders while preserving the user's relative ordering.
+    this.settings.speakerPanelOrder = normalizeSpeakerPanelOrder(
+      this.settings.speakerPanelOrder
+    );
   }
 
   async saveSettings(): Promise<void> {

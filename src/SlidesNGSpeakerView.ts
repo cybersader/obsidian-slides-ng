@@ -38,7 +38,7 @@ import type {
 } from "./settings";
 import {
   DEFAULT_SPEAKER_PANEL_VISIBILITY,
-  DEFAULT_SPEAKER_PANEL_ORDER,
+  normalizeSpeakerPanelOrder,
   PICKER_TILE_PRESETS,
 } from "./settings";
 import { peekFrontmatterRaw } from "./parser/parseDeck";
@@ -688,24 +688,9 @@ export class SlidesNGSpeakerView extends ItemView {
       const id = el.dataset.speakerPanel as SpeakerPanelId | undefined;
       if (id) panels.set(id, el);
     });
-    const configured = this.getSettings?.()?.speakerPanelOrder ?? [];
-    // De-dupe + filter to known panels.
-    const seen = new Set<SpeakerPanelId>();
-    const order: SpeakerPanelId[] = [];
-    for (const id of configured) {
-      if (panels.has(id) && !seen.has(id)) {
-        seen.add(id);
-        order.push(id);
-      }
-    }
-    // Append any default-order panels not in the configured list, in
-    // their default position. Forward-compat for new panels.
-    for (const id of DEFAULT_SPEAKER_PANEL_ORDER) {
-      if (panels.has(id) && !seen.has(id)) {
-        seen.add(id);
-        order.push(id);
-      }
-    }
+    const order = normalizeSpeakerPanelOrder(
+      this.getSettings?.()?.speakerPanelOrder
+    ).filter((id) => panels.has(id));
     for (const id of order) {
       const el = panels.get(id);
       if (el) container.appendChild(el);
@@ -803,10 +788,7 @@ export class SlidesNGSpeakerView extends ItemView {
       this.hideDropIndicator();
       const settings = this.getSettings?.();
       if (!settings) return;
-      const current: SpeakerPanelId[] =
-        settings.speakerPanelOrder && settings.speakerPanelOrder.length > 0
-          ? [...settings.speakerPanelOrder]
-          : [...DEFAULT_SPEAKER_PANEL_ORDER];
+      const current = normalizeSpeakerPanelOrder(settings.speakerPanelOrder);
       const filtered = current.filter((p) => p !== draggedId);
       const targetPos = filtered.indexOf(id);
       if (targetPos === -1) {
@@ -815,10 +797,7 @@ export class SlidesNGSpeakerView extends ItemView {
         const insertAt = dropAbove ? targetPos : targetPos + 1;
         filtered.splice(insertAt, 0, draggedId);
       }
-      for (const known of DEFAULT_SPEAKER_PANEL_ORDER) {
-        if (!filtered.includes(known)) filtered.push(known);
-      }
-      settings.speakerPanelOrder = filtered;
+      settings.speakerPanelOrder = normalizeSpeakerPanelOrder(filtered);
       void this.saveSettings?.();
       this.applyPanelOrder();
     });
@@ -1081,10 +1060,7 @@ export class SlidesNGSpeakerView extends ItemView {
         return;
       }
       const settings = this.getSettings?.();
-      const order: SpeakerPanelId[] =
-        settings?.speakerPanelOrder && settings.speakerPanelOrder.length > 0
-          ? [...settings.speakerPanelOrder]
-          : [...DEFAULT_SPEAKER_PANEL_ORDER];
+      const order = normalizeSpeakerPanelOrder(settings?.speakerPanelOrder);
       const draggedAt = order.indexOf(draggingId);
       const targetAt = order.indexOf(targetId);
       if (draggedAt !== -1 && targetAt !== -1) {

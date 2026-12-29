@@ -3,6 +3,8 @@ import { renderDeck, renderDeckStandalone } from "../src/render/renderDeck";
 import { availableThemes, getTheme } from "../src/render/revealAssets";
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_SPEAKER_PANEL_ORDER,
+  normalizeSpeakerPanelOrder,
   REVEAL_TRANSITIONS,
   IMAGE_LAYOUT_SPLITS,
   PICKER_MODES,
@@ -29,6 +31,54 @@ describe("settings defaults", () => {
 
   test("v0.10.0: speakerPanelsMultiColumn defaults to true", () => {
     expect(DEFAULT_SETTINGS.speakerPanelsMultiColumn).toBe(true);
+  });
+
+  test("v0.10.3: DEFAULT_SPEAKER_PANEL_ORDER excludes retired nextLine", () => {
+    expect(DEFAULT_SPEAKER_PANEL_ORDER).toEqual([
+      "status",
+      "controls",
+      "timer",
+      "visualNext",
+      "scenes",
+      "notes",
+      "picker",
+    ]);
+    expect(DEFAULT_SETTINGS.speakerPanelOrder).toEqual(DEFAULT_SPEAKER_PANEL_ORDER);
+  });
+
+  test("normalizeSpeakerPanelOrder drops retired nextLine and preserves user order", () => {
+    const legacy = [
+      "picker",
+      "notes",
+      "scenes",
+      "visualNext",
+      "nextLine",
+      "timer",
+      "controls",
+      "status",
+    ];
+    expect(normalizeSpeakerPanelOrder(legacy)).toEqual([
+      "picker",
+      "notes",
+      "scenes",
+      "visualNext",
+      "timer",
+      "controls",
+      "status",
+    ]);
+  });
+
+  test("normalizeSpeakerPanelOrder deduplicates and appends missing active panels", () => {
+    expect(normalizeSpeakerPanelOrder(["notes", "nextLine", "notes", "timer"])).toEqual([
+      "notes",
+      "timer",
+      "status",
+      "controls",
+      "visualNext",
+      "scenes",
+      "picker",
+    ]);
+    expect(normalizeSpeakerPanelOrder(undefined)).toEqual(DEFAULT_SPEAKER_PANEL_ORDER);
   });
 });
 
