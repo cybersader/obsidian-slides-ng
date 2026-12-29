@@ -108,7 +108,7 @@ describe("slides-ng PDF print export", function () {
     });
 
     expect(writtenPath).not.toBeNull();
-    expect(writtenPath).toMatch(/^\.slides-ng-export-\d+\.html$/);
+    expect(writtenPath).toMatch(/^\.slides-ng-export-example-\d+\.html$/);
 
     const html = await browser.executeObsidian(
       async ({ app }, p: string) => {

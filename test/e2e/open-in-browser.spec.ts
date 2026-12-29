@@ -76,7 +76,7 @@ describe("slides-ng open-in-browser", function () {
     });
 
     expect(writtenPath).not.toBeNull();
-    expect(writtenPath).toMatch(/^\.slides-ng-export-\d+\.html$/);
+    expect(writtenPath).toMatch(/^\.slides-ng-export-example-\d+\.html$/);
   });
 
   it("the exported HTML is self-contained and uses embedded:false", async () => {
