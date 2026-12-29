@@ -1462,6 +1462,13 @@ export function buildIframeHtml(
     html.pdf-grayscale body {
       filter: grayscale(1) !important;
     }
+    /* Without its background, a dark theme's light text would be invisible
+     * on white paper. The themes read these variables for text colour. */
+    html.print-pdf.pdf-hide-backgrounds:not(.notes-emphasis) .reveal {
+      --r-main-color: #222222;
+      --r-heading-color: #222222;
+      color: #222222 !important;
+    }
     html.pdf-hide-backgrounds .reveal .backgrounds,
     html.pdf-hide-backgrounds .reveal section[data-background],
     html.pdf-hide-backgrounds .reveal section[data-background-image],

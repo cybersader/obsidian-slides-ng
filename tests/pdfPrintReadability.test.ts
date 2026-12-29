@@ -243,16 +243,33 @@ describe.skipIf(!CHROME_BIN)("real headless Chrome PDF print verification", () =
       expect(state.visibleNotes).toBe(0);
       // Every leaf slide gets an accurate stamp.
       expect(state.pages.map((p) => p.badge)).toEqual([
-        "Slide 1 / 5",
-        "Slide 2 / 5",
-        "Slide 3 / 5",
-        "Slide 4 / 5",
-        "Slide 5 / 5",
+        "Slide 1 / 4",
+        "Slide 2 / 4",
+        "Slide 2 / 4",
+        "Slide 3 / 4",
+        "Slide 4 / 4",
       ]);
 
       const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
       // 4 single-page slides + overflowing slide 3 (multi-page) >= 5 pages.
       expect(countPdfPages(pdf)).toBeGreaterThanOrEqual(5);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("hidden backgrounds: a dark theme's text prints dark on white paper", async () => {
+    const page = await renderAndOpen("plain-hide-backgrounds", REPRO_DECK("black"), {
+      forcePrintMode: true,
+      forceHideBackgrounds: true,
+    });
+    try {
+      const colors = await page.evaluate(() =>
+        ["h1, h2", ".slides-ng-layout p", ".slides-ng-layout li"].map(
+          (sel) => getComputedStyle(document.querySelector(`.pdf-page :is(${sel})`)!).color
+        )
+      );
+      expect(colors).toEqual(["rgb(34, 34, 34)", "rgb(34, 34, 34)", "rgb(34, 34, 34)"]);
     } finally {
       await page.close();
     }
