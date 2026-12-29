@@ -82,6 +82,16 @@ export class SlidesNGView extends ItemView {
   private currentPreviewH = 0;
   private currentPreviewV = 0;
   /**
+   * Last (h, v) slide position reported by the preview iframe itself, or
+   * null before the current iframe has reported its initial state. Every
+   * `slides-ng-state` message updates this baseline (including messages
+   * inside the post-reload suppression window) so intra-slide fragment
+   * events never look like slide changes when `lastSentSlideIdx` is null
+   * or stale.
+   */
+  private lastReportedPreviewH: number | null = null;
+  private lastReportedPreviewV = 0;
+  /**
    * v0.13.9: timestamp (ms) until which reverse-follow is suppressed
    * because the iframe was just (re)loaded. Prevents a save/refresh
    * from bouncing the editor caret to the top. See
@@ -195,20 +205,32 @@ export class SlidesNGView extends ItemView {
             hasReveal: data.hasReveal,
           });
           break;
-        case "slides-ng-state":
+        case "slides-ng-state": {
+          // Ignore state messages posted by other iframes (such as the
+          // speaker view's up-next or thumbnail-picker iframes).
+          if (
+            this.iframeEl &&
+            event.source &&
+            event.source !== this.iframeEl.contentWindow
+          ) {
+            break;
+          }
+          if (typeof data.currentIdx !== "number") break;
           // v0.13.6: track the slide the preview is currently showing
           // (for the "Find in note" button) and, when two-way follow
           // is on, move the editor caret to match.
-          if (typeof data.currentIdx === "number") {
-            this.currentPreviewH = data.currentIdx;
-          }
-          if (typeof data.currentVIdx === "number") {
-            this.currentPreviewV = data.currentVIdx;
-          }
-          // Reverse-follow only on genuine preview navigation — not on
-          // our own forward-follow echo, and not on the transient
-          // state(0) a fresh Reveal posts right after a save/refresh
-          // reload (which would bounce the caret to the top).
+          this.currentPreviewH = data.currentIdx;
+          this.currentPreviewV =
+            typeof data.currentVIdx === "number" ? data.currentVIdx : 0;
+          const prevPreviewH = this.lastReportedPreviewH;
+          const prevPreviewV = this.lastReportedPreviewV;
+          this.lastReportedPreviewH = this.currentPreviewH;
+          this.lastReportedPreviewV = this.currentPreviewV;
+          // Reverse-follow only on genuine preview slide changes — not on
+          // fragments/steps within a slide, not on our own forward-follow
+          // echo, and not on the transient state(0) a fresh Reveal posts
+          // right after a save/refresh reload (which would bounce the
+          // caret to the top).
           if (
             shouldReverseFollow({
               followPreviewInEditor: this.getSettings().followPreviewInEditor,
@@ -216,6 +238,8 @@ export class SlidesNGView extends ItemView {
               suppressReverseFollowUntil: this.suppressReverseFollowUntil,
               previewH: this.currentPreviewH,
               previewV: this.currentPreviewV,
+              prevPreviewH,
+              prevPreviewV,
               syncedH: this.lastSentSlideIdx,
               syncedV: this.lastSyncedV,
             })
@@ -223,6 +247,7 @@ export class SlidesNGView extends ItemView {
             this.scheduleReverseFollow();
           }
           break;
+        }
         case "slides-ng-iframe-reveal-ready":
           this.debug?.log("iframe/reveal-ready", { time: data.time });
           // v0.13.4: once reveal is up, jump to the slide the editor
@@ -453,6 +478,8 @@ export class SlidesNGView extends ItemView {
       window.removeEventListener("message", this.iframeErrorHandler);
       this.iframeErrorHandler = undefined;
     }
+    this.lastReportedPreviewH = null;
+    this.lastReportedPreviewV = 0;
     this.iframeEl = undefined;
     this.contentEl.empty();
   }
@@ -795,9 +822,14 @@ export class SlidesNGView extends ItemView {
     const html = this.pendingHtml;
     this.pendingHtml = null;
     this.iframeEl.srcdoc = html;
-    // The reload boots a fresh Reveal at slide 0; suppress reverse-follow
-    // until it settles so a save doesn't yank the caret to the top. Also
-    // cancel any reverse-follow already queued from before the reload.
+    // The reload boots a fresh Reveal at slide 0; reset the preview baseline
+    // and synced position, and suppress reverse-follow until it settles so a
+    // save doesn't yank the caret to the top. Also cancel any reverse-follow
+    // already queued from before the reload.
+    this.lastReportedPreviewH = null;
+    this.lastReportedPreviewV = 0;
+    this.lastSentSlideIdx = null;
+    this.lastSyncedV = 0;
     this.suppressReverseFollowUntil = Date.now() + REVERSE_FOLLOW_SUPPRESS_MS;
     if (this.reverseFollowTimer !== null) {
       window.clearTimeout(this.reverseFollowTimer);
