@@ -295,24 +295,18 @@ export function renderDeckFromAst(
   const totalDeckSlides = deck.slides.length;
   const hasSlideSelection =
     Array.isArray(defaults.selectedSlides) && defaults.selectedSlides.length > 0;
-  const slides = hasSlideSelection
-    ? Array.from(
-        new Set(
-          defaults.selectedSlides!.filter(
-            (n) => Number.isInteger(n) && n >= 1 && n <= totalDeckSlides
-          )
-        )
-      )
-        .sort((a, b) => a - b)
-        .map((slideNum) =>
-          attachOriginalSlideNumber(
-            slideToHtml(deck.slides[slideNum - 1], md, notesMd, defaults),
-            slideNum
-          )
-        )
-    : deck.slides.map((s) => slideToHtml(s, md, notesMd, defaults));
+  // The stamp always shows the top-level slide number, so a number read off a
+  // printed page is the same one the "Slides to export" field accepts.
+  const useDeckNumbers = hasSlideSelection || !!defaults.forceSlideNumberStamp;
+  const wanted = new Set(defaults.selectedSlides ?? []);
+  const slides: SlideHtml[] = [];
+  deck.slides.forEach((s, i) => {
+    if (hasSlideSelection && !wanted.has(i + 1)) return;
+    const html = slideToHtml(s, md, notesMd, defaults);
+    slides.push(useDeckNumbers ? attachOriginalSlideNumber(html, i + 1) : html);
+  });
   const defaultLayer: Partial<DeckRenderOptions> = {};
-  if (hasSlideSelection) {
+  if (useDeckNumbers) {
     defaultLayer.pdfTotalSlides = totalDeckSlides;
   }
   if (defaults.defaultTheme) defaultLayer.theme = defaults.defaultTheme;

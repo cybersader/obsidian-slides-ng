@@ -24,8 +24,8 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { spawn } from "child_process";
 import { resolve } from "path";
+import puppeteer from "puppeteer";
 
 const CHROME_PATH =
   process.env.CHROME_PATH ||
@@ -106,10 +106,14 @@ if (options.showNotes) defaults.forceShowNotes = true;
 if (options.pdfStyle === "slides-notes") {
   defaults.forceNotesEmphasis = true;
   defaults.forceShowNotes = true;
+  defaults.forceMaxPagesPerSlide = 1;
 }
 if (options.pdfStyle === "document") {
   defaults.forcePrintDocument = true;
 }
+if (options.autoShrink) defaults.forceAutoShrink = true;
+if (options.notesAlign) defaults.forceNotesAlign = options.notesAlign;
+if (options.pageOrientation) defaults.forcePageOrientation = options.pageOrientation;
 if (options.aspectRatio === "16:9") {
   defaults.pdfAspectWidth = 1280;
   defaults.pdfAspectHeight = 720;
@@ -145,45 +149,83 @@ writeFileSync(optsPath, JSON.stringify({ deck: deckPath, cliOptions: options, de
 console.log(`Wrote ${htmlPath} (${html.length} bytes)`);
 
 // ---- run headless Chrome to produce PDF + screenshots ---------------------
+// Uses Puppeteer instead of `--print-to-pdf --virtual-time-budget=2500`:
+// Chrome's virtual time fast-forwards setTimeout without letting reveal.js's
+// PrintView.activate() finish its 4 chained requestAnimationFrame passes,
+// causing nondeterministic pre-pdf-ready snapshots. Waiting for reveal's
+// `pdf-ready` event + post-init settle matches what a real browser prints.
 
 const pdfPath = `${outDir}/export.pdf`;
 const shotPath = `${outDir}/page1.png`;
-const fileUrl = `file://${htmlPath}?print-pdf${options.showNotes ? "&showNotes=true" : ""}`;
-
-function runChrome(extraArgs) {
-  return new Promise((res, rej) => {
-    const child = spawn(CHROME_PATH, [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--hide-scrollbars",
-      ...extraArgs,
-      fileUrl,
-    ]);
-    let stderr = "";
-    child.stderr.on("data", (d) => (stderr += d.toString()));
-    child.on("close", (code) => {
-      if (code === 0) res();
-      else rej(new Error(`chrome exit ${code}: ${stderr.slice(-500)}`));
-    });
-  });
+const queryParts = ["print-pdf"];
+if (options.showNotes) queryParts.push("showNotes=true");
+if (typeof options.maxPagesPerSlide === "number" && options.maxPagesPerSlide > 1) {
+  queryParts.push(`pdfMaxPagesPerSlide=${options.maxPagesPerSlide}`);
 }
+queryParts.push("slidesNgNoAutoPrint=1");
+const fileUrl = `file://${htmlPath}?${queryParts.join("&")}`;
 
-console.log(`Running Chrome → ${pdfPath} ...`);
-await runChrome([
-  `--print-to-pdf=${pdfPath}`,
-  "--no-pdf-header-footer",
-  "--virtual-time-budget=2500",
-]);
-console.log(`Wrote ${pdfPath}`);
+const browser = await puppeteer.launch({
+  executablePath: CHROME_PATH,
+  headless: true,
+  args: ["--no-sandbox", "--disable-gpu", "--hide-scrollbars"],
+});
+try {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 816, height: 1056 });
+  await page.evaluateOnNewDocument(() => {
+    window.__sngPdfReady = false;
+    const attach = () => {
+      if (window.Reveal && typeof window.Reveal.on === "function") {
+        window.Reveal.on("pdf-ready", () => {
+          window.__sngPdfReady = true;
+        });
+      }
+    };
+    document.addEventListener("DOMContentLoaded", attach);
+    window.addEventListener("load", attach);
+  });
 
-console.log(`Running Chrome → ${shotPath} (page 1 screenshot) ...`);
-await runChrome([
-  `--screenshot=${shotPath}`,
-  "--window-size=816,1056", // ~Letter @ 96dpi
-  "--virtual-time-budget=2500",
-]);
-console.log(`Wrote ${shotPath}`);
+  console.log(`Loading ${fileUrl} in Chrome ...`);
+  await page.goto(fileUrl, { waitUntil: "load" });
+  await page.evaluate(() => {
+    if (window.Reveal && typeof window.Reveal.on === "function") {
+      window.Reveal.on("pdf-ready", () => {
+        window.__sngPdfReady = true;
+      });
+    }
+  });
+  await page
+    .waitForFunction(
+      () =>
+        window.__sngPdfReady === true ||
+        document.querySelectorAll(".pdf-page").length > 0,
+      { timeout: 5000 }
+    )
+    .catch(() => {});
+  await page.evaluate(async () => {
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+  });
+  // Allow pdfPostInit / notes-emphasis / print-document post-pdf-ready hooks to settle.
+  await new Promise((r) => setTimeout(r, 350));
+
+  console.log(`Running Chrome → ${pdfPath} ...`);
+  await page.pdf({
+    path: pdfPath,
+    preferCSSPageSize: true,
+    printBackground: true,
+    displayHeaderFooter: false,
+  });
+  console.log(`Wrote ${pdfPath}`);
+
+  console.log(`Running Chrome → ${shotPath} (page 1 screenshot) ...`);
+  await page.screenshot({ path: shotPath });
+  console.log(`Wrote ${shotPath}`);
+} finally {
+  await browser.close();
+}
 
 console.log("");
 console.log("Done. Artifacts:");

@@ -675,7 +675,12 @@ Body of slide four.
       selectedSlides: parsedEmpty.ok ? (parsedEmpty.slides ?? undefined) : undefined,
     });
     expect(withEmpty).toBe(baseline);
-    expect(baseline).not.toContain("data-sng-slide-num");
+    // The stamp uses top-level numbers in full exports too, so a printed
+    // number is always one the "Slides to export" field accepts.
+    expect(baseline).toContain("var total = 4;");
+    expect(renderDeckStandalone(MULTI_SLIDE, "deck.md", { forcePrintMode: true })).not.toContain(
+      "data-sng-slide-num"
+    );
   });
 
   test("skips slide 1 while preserving deck headmatter (theme, transition, customCSS)", () => {

@@ -1077,12 +1077,16 @@ export function buildIframeHtml(
     html.print-pdf .reveal .progress {
       display: none !important;
     }
-    /* v0.11.37: in print-pdf mode, force each slide section to be
-     * a page-shaped card with its own page break. Reveal v5's
-     * built-in print-pdf CSS already does this for its primary
-     * elements, but we layer extra rules here for our custom
-     * .slides-ng-layout content to make sure the layout is
-     * preserved per-page. */
+    /* v0.11.37 + print-readability fixes:
+     * Reveal v5's PrintView.activate() wraps every non-stack slide (including
+     * each vertical sub-slide) in its own .pdf-page sized to pageHeight and
+     * injects @page. Do NOT force height:100vh on screen before PrintView
+     * runs — on a tall monitor that inflates slide.scrollHeight > pageHeight
+     * and splits every short slide across two pages. Instead, keep vertical
+     * stack wrappers transparent, hide reveal's duplicate .speaker-notes-pdf
+     * (we render <aside class="notes"> directly when .show-notes is on), and
+     * scope the fallback per-section page break to @media print for unwrapped
+     * leaf sections in case printing happens before PrintView finishes. */
     html.print-pdf .reveal .slides {
       position: static !important;
       width: 100% !important;
@@ -1093,45 +1097,107 @@ export function buildIframeHtml(
       left: 0 !important;
       top: 0 !important;
     }
-    html.print-pdf .reveal .slides > section {
-      position: relative !important;
+    html.print-pdf .reveal .slides section.stack,
+    html.print-pdf .reveal .slides section:has(> section) {
+      position: static !important;
       width: 100% !important;
-      height: 100vh !important;
-      min-height: 0;
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      padding: 0 !important;
       margin: 0 !important;
-      padding: 4rem 3rem !important;
-      box-sizing: border-box !important;
-      overflow: hidden;
-      display: block !important;
-      opacity: 1 !important;
-      visibility: visible !important;
-      transform: none !important;
-      page-break-after: always !important;
-      page-break-inside: avoid !important;
-      break-after: page !important;
-      break-inside: avoid !important;
-    }
-    html.print-pdf .reveal .slides > section:last-of-type {
+      overflow: visible !important;
       page-break-after: avoid !important;
       break-after: avoid !important;
+      page-break-inside: auto !important;
+      break-inside: auto !important;
     }
-    html.print-pdf .reveal aside.notes {
+    html.print-pdf .reveal .speaker-notes,
+    html.print-pdf .reveal .speaker-notes-pdf,
+    html.print-pdf:not(.show-notes) .reveal aside.notes {
+      display: none !important;
+    }
+    html.print-pdf.show-notes:not(.notes-emphasis):not(.print-document) .reveal .slides section > .slides-ng-layout {
+      height: auto !important;
+    }
+    html.print-pdf.show-notes .reveal aside.notes {
       position: relative !important;
       display: block !important;
       visibility: visible !important;
-      background: #f7f7f7;
-      color: #333;
-      padding: 1rem 1.5rem;
-      margin-top: 1rem;
-      border-top: 1px solid #ccc;
-      font-size: 0.85em;
+      box-sizing: border-box !important;
+      width: 100% !important;
+      height: auto !important;
+      background: #f5f5f5 !important;
+      color: #222222 !important;
+      padding: 0.75rem 1.25rem !important;
+      margin-top: 1.25rem !important;
+      border: 1px solid rgba(0, 0, 0, 0.16) !important;
+      border-radius: 4px !important;
+      font-size: 16px !important;
+      font-style: normal !important;
+      line-height: 1.45 !important;
       text-align: ${notesAlign} !important;
       page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
-    /* When the print-pdf URL flag is set AND showNotes is on, notes
-     * appear below the slide content (default reveal layout). */
-    html.print-pdf.show-notes .reveal .slides > section {
-      height: 70vh !important;
+    html.print-pdf.show-notes .reveal aside.notes *,
+    html.print-pdf.show-notes .reveal .slides section aside.notes * {
+      color: #222222 !important;
+    }
+    html.print-pdf.show-notes .reveal aside.notes p {
+      margin: 0.35em 0 !important;
+    }
+    html.print-pdf.show-notes .reveal aside.notes p:first-child {
+      margin-top: 0 !important;
+    }
+    html.print-pdf.show-notes .reveal aside.notes p:last-child {
+      margin-bottom: 0 !important;
+    }
+    /* Reveal themes set ul/ol to display:inline-block for centering; in print
+     * pagination Chromium treats inline-block lists as atomic boxes, kicking
+     * long lists off their slide onto the next page and slicing lines across
+     * page edges. Block flow with fit-content keeps short lists centered while
+     * letting overflowing lists paginate cleanly between items. */
+    html.print-pdf:not(.notes-emphasis) .reveal .slides section ul,
+    html.print-pdf:not(.notes-emphasis) .reveal .slides section ol {
+      display: block !important;
+      width: fit-content;
+      max-width: 100%;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    html.print-pdf:not(.notes-emphasis) .reveal .slides section li {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    @media print {
+      /* Fallback for plain slides layout if the browser prints before reveal's
+       * PrintView wraps leaf sections in .pdf-page containers. Scoped away
+       * from .pdf-page > section so it never fights PrintView's pagination. */
+      html.print-pdf:not(.notes-emphasis):not(.print-document) .reveal .slides > section:not(.stack):not(:has(> section)),
+      html.print-pdf:not(.notes-emphasis):not(.print-document) .reveal .slides > section > section {
+        position: relative !important;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 100vh !important;
+        margin: 0 !important;
+        padding: 3rem 3rem !important;
+        box-sizing: border-box !important;
+        overflow: visible !important;
+        display: block !important;
+        opacity: 1 !important;
+        visibility: visible !important;
+        transform: none !important;
+        page-break-after: always !important;
+        break-after: page !important;
+      }
+      html.print-pdf:not(.notes-emphasis):not(.print-document) .reveal .slides > section:not(.stack):not(:has(> section)):last-child,
+      html.print-pdf:not(.notes-emphasis):not(.print-document) .reveal .slides > section:last-child > section:last-child {
+        page-break-after: avoid !important;
+        break-after: avoid !important;
+      }
     }
     /* v0.11.50: notes-emphasis is now a "Notes Pages" handout
      * layout (matches PowerPoint Notes Pages view). Each slide page
@@ -1243,7 +1309,7 @@ export function buildIframeHtml(
      * its lines run clean off the page's right margin (words cut
      * mid-word: "disaste[r]"). Force the canvas to 100% of the page so
      * the section + notes wrap inside the printable area. transform:none
-     * + left:0 drop reveal's centering offset. */
+     * + left:0 drop reveal's centering offset.
      * The FIXED width lives on body.reveal-viewport (reveal writes an
      * inline width:998px there — the LANDSCAPE canvas, 960*(1+margin) —
      * even after we swap @page to portrait). Everything below is
@@ -1396,6 +1462,13 @@ export function buildIframeHtml(
     html.pdf-grayscale body {
       filter: grayscale(1) !important;
     }
+    /* Without its background, a dark theme's light text would be invisible
+     * on white paper. The themes read these variables for text colour. */
+    html.print-pdf.pdf-hide-backgrounds:not(.notes-emphasis) .reveal {
+      --r-main-color: #222222;
+      --r-heading-color: #222222;
+      color: #222222 !important;
+    }
     html.pdf-hide-backgrounds .reveal .backgrounds,
     html.pdf-hide-backgrounds .reveal section[data-background],
     html.pdf-hide-backgrounds .reveal section[data-background-image],
@@ -1447,7 +1520,12 @@ export function buildIframeHtml(
     html.print-document {
       background: var(--r-background-color, #191919) !important;
     }
-    html.print-document body {
+    html.print-document body,
+    html.print-document body.reveal-viewport {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
       background: var(--r-background-color, #191919) !important;
       color: var(--r-main-color, #ffffff) !important;
       -webkit-print-color-adjust: exact !important;
@@ -1459,31 +1537,59 @@ export function buildIframeHtml(
     }
     html.print-document .reveal {
       position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
       background: var(--r-background-color, #191919) !important;
       color: var(--r-main-color, #ffffff) !important;
     }
     html.print-document .reveal .slides {
       position: static !important;
       display: block !important;
-      width: auto !important;
+      width: 100% !important;
+      max-width: 100% !important;
       height: auto !important;
       transform: none !important;
       left: 0 !important;
       top: 0 !important;
     }
-    /* v0.11.65: section = full page styled like a slide. Theme bg
-     * + theme color. Generous padding so the content reads like
-     * a single-slide handout. */
-    html.print-document .reveal .slides > section {
-      position: static !important;
-      display: flex !important;
-      flex-direction: column !important;
-      width: 100% !important;
+    /* Neutralize reveal's fixed-height .pdf-page wrapper in CSS too so
+     * document mode flows cleanly regardless of JS unwrap timing. */
+    html.print-document .reveal .slides .pdf-page {
       height: auto !important;
-      min-height: 9in !important;
+      min-height: 0 !important;
       max-height: none !important;
-      padding: 0.8in 0.7in !important;
+      overflow: visible !important;
+      position: static !important;
+      display: block !important;
+      background: var(--r-background-color, #191919) !important;
+      page-break-after: always !important;
+      break-after: page !important;
+      page-break-inside: auto !important;
+      break-inside: auto !important;
+    }
+    html.print-document .reveal .slides .pdf-page:last-of-type {
+      page-break-after: avoid !important;
+      break-after: avoid !important;
+    }
+    /* v0.11.65: section = full page styled like a slide. Theme bg + theme
+     * color. Block flow (not flex) with overflow:visible and min-height:0 so
+     * short slides never spill an empty background-only second page and
+     * overflowing slides paginate cleanly across pages. */
+    html.print-document .reveal .slides > section,
+    html.print-document .reveal .slides .pdf-page > section,
+    html.print-document .reveal .slides section > section {
+      position: static !important;
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      left: 0 !important;
+      top: 0 !important;
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      padding: 0.7in 0.65in !important;
       margin: 0 !important;
+      overflow: visible !important;
       visibility: visible !important;
       opacity: 1 !important;
       transform: none !important;
@@ -1496,58 +1602,91 @@ export function buildIframeHtml(
       page-break-inside: auto !important;
       break-inside: auto !important;
     }
-    html.print-document .reveal .slides > section:last-of-type {
+    html.print-document .reveal .slides section.stack,
+    html.print-document .reveal .slides section:has(> section) {
+      padding: 0 !important;
       page-break-after: avoid !important;
       break-after: avoid !important;
     }
+    html.print-document .reveal .slides > section:last-of-type,
+    html.print-document .reveal .slides .pdf-page > section {
+      page-break-after: avoid !important;
+      break-after: avoid !important;
+    }
+    html.print-document .reveal .slides section > .slides-ng-layout {
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+    }
     /* Headings inherit theme; preserve uppercase if theme calls
      * for it (black theme does). */
-    html.print-document .reveal .slides > section h1,
-    html.print-document .reveal .slides > section h2,
-    html.print-document .reveal .slides > section h3,
-    html.print-document .reveal .slides > section h4,
-    html.print-document .reveal .slides > section h5,
-    html.print-document .reveal .slides > section h6 {
+    html.print-document .reveal .slides section h1,
+    html.print-document .reveal .slides section h2,
+    html.print-document .reveal .slides section h3,
+    html.print-document .reveal .slides section h4,
+    html.print-document .reveal .slides section h5,
+    html.print-document .reveal .slides section h6 {
       color: var(--r-heading-color, var(--r-main-color, #ffffff)) !important;
     }
-    html.print-document .reveal .slides > section p,
-    html.print-document .reveal .slides > section li,
-    html.print-document .reveal .slides > section td,
-    html.print-document .reveal .slides > section span {
+    html.print-document .reveal .slides section .slides-ng-layout p,
+    html.print-document .reveal .slides section .slides-ng-layout li,
+    html.print-document .reveal .slides section .slides-ng-layout td,
+    html.print-document .reveal .slides section .slides-ng-layout th {
       color: var(--r-main-color, #ffffff) !important;
     }
-    /* Notes block: a separate styled box at the bottom of each
-     * page. Lighter-tinted to contrast with the dark page bg. */
-    html.print-document .reveal aside.notes {
+    html.print-document .reveal pre code {
+      white-space: pre-wrap !important;
+      overflow-wrap: anywhere !important;
+    }
+    /* Notes block: a separate styled box below each slide when showNotes is
+     * enabled. Explicitly force dark ink on all descendants so dark themes
+     * never paint white text onto the light notes box. */
+    html.print-document.show-notes .reveal aside.notes {
       position: static !important;
       display: block !important;
       visibility: visible !important;
-      background: rgba(255, 255, 255, 0.95) !important;
-      color: #222 !important;
-      padding: 0.4in 0.5in !important;
-      margin-top: 0.4in !important;
-      border: 1px solid rgba(0, 0, 0, 0.18) !important;
+      box-sizing: border-box !important;
+      width: 100% !important;
+      background: #f5f5f5 !important;
+      color: #222222 !important;
+      padding: 0.3in 0.4in !important;
+      margin-top: 0.35in !important;
+      border: 1px solid rgba(0, 0, 0, 0.2) !important;
       border-radius: 6px !important;
       font-size: 11pt !important;
       font-style: normal !important;
       line-height: 1.55 !important;
-      page-break-inside: auto !important;
+      text-align: ${notesAlign} !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
-    html.print-document .reveal aside.notes::before {
+    html.print-document.show-notes .reveal .slides section aside.notes,
+    html.print-document.show-notes .reveal .slides section aside.notes *,
+    html.print-document.show-notes .reveal aside.notes,
+    html.print-document.show-notes .reveal aside.notes * {
+      color: #222222 !important;
+    }
+    html.print-document.show-notes .reveal .slides section aside.notes a,
+    html.print-document.show-notes .reveal aside.notes a {
+      color: #1a5fb4 !important;
+    }
+    html.print-document.show-notes .reveal aside.notes::before {
       content: "Notes";
       display: block;
       font-size: 9pt;
       font-weight: 600;
       letter-spacing: 0.05em;
       text-transform: uppercase;
-      color: #666;
-      margin-bottom: 0.15in;
+      color: #555555 !important;
+      margin-bottom: 0.12in;
     }
     html.print-document #slides-ng-grid-btn,
     html.print-document .reveal .slide-menu-button,
     html.print-document .reveal .controls,
     html.print-document .reveal .progress,
-    html.print-document .reveal .backgrounds {
+    html.print-document .reveal .backgrounds,
+    html.print-document .reveal .slide-background,
+    html.print-document .reveal .slide-number {
       display: none !important;
     }
     html.print-document .reveal section[data-background-color],
@@ -1577,7 +1716,12 @@ export function buildIframeHtml(
     html.print-document.pdf-hide-backgrounds .reveal .slides > section p,
     html.print-document.pdf-hide-backgrounds .reveal .slides > section li,
     html.print-document.pdf-hide-backgrounds .reveal .slides > section td,
-    html.print-document.pdf-hide-backgrounds .reveal .slides > section span {
+    html.print-document.pdf-hide-backgrounds .reveal .slides > section th,
+    html.print-document.pdf-hide-backgrounds .reveal .slides > section span,
+    html.print-document.pdf-hide-backgrounds .reveal .slides section .slides-ng-layout p,
+    html.print-document.pdf-hide-backgrounds .reveal .slides section .slides-ng-layout li,
+    html.print-document.pdf-hide-backgrounds .reveal .slides section .slides-ng-layout td,
+    html.print-document.pdf-hide-backgrounds .reveal .slides section .slides-ng-layout th {
       color: #222222 !important;
     }
     /* The "Notes" sidebox is already light/dark contrasted; keep it
@@ -1905,10 +2049,78 @@ ${sectionsHtml}
         }
         /* Always run in print mode, even when no stamp/notes/etc. option is
          * set (those code paths call it too, but this covers the bare case). */
+        if (typeof Reveal !== 'undefined' && typeof Reveal.on === 'function') {
+          Reveal.on('pdf-ready', slidesNgHideEmptyPages);
+        }
         if (revealInit && typeof revealInit.then === 'function') {
           revealInit.then(function () { setTimeout(slidesNgHideEmptyPages, 60); });
         }
         setTimeout(slidesNgHideEmptyPages, 850);
+        ` : ""}${!embedded && forcePrintDocument ? `
+        /* Document-layout print cleanup: unwrap reveal's fixed-height
+         * .pdf-page wrappers and any vertical stack wrappers, release body
+         * from reveal's landscape pixel width, and restore portrait @page
+         * sizing so short slides never spill onto empty background-only
+         * pages and every vertical sub-slide gets its own flowing page. */
+        function applyPrintDocumentCleanup() {
+          try {
+            var docPageStyle = document.getElementById('slides-ng-doc-page');
+            if (!docPageStyle) {
+              docPageStyle = document.createElement('style');
+              docPageStyle.id = 'slides-ng-doc-page';
+            }
+            docPageStyle.textContent = '@page{size:${pageSizeCss || "auto"}; margin:${pageMarginCss || "0px"};}';
+            document.head.appendChild(docPageStyle);
+            document.body.style.setProperty('width', '100%', 'important');
+            document.body.style.setProperty('min-width', '0', 'important');
+            document.body.style.setProperty('max-width', '100%', 'important');
+            document.body.style.setProperty('height', 'auto', 'important');
+            var docPdfPages = document.querySelectorAll('.pdf-page');
+            for (var dpi = 0; dpi < docPdfPages.length; dpi++) {
+              var dpp = docPdfPages[dpi];
+              var dppParent = dpp.parentNode;
+              if (!dppParent) continue;
+              while (dpp.firstChild) dppParent.insertBefore(dpp.firstChild, dpp);
+              dppParent.removeChild(dpp);
+            }
+            var docStacks = document.querySelectorAll('.reveal .slides > section');
+            for (var dsi = 0; dsi < docStacks.length; dsi++) {
+              var dstk = docStacks[dsi];
+              if (dstk.querySelector(':scope > section')) {
+                var dstkParent = dstk.parentNode;
+                while (dstk.firstChild) dstkParent.insertBefore(dstk.firstChild, dstk);
+                dstkParent.removeChild(dstk);
+              }
+            }
+            var docSecs = document.querySelectorAll('.reveal .slides > section');
+            for (var dxi = 0; dxi < docSecs.length; dxi++) {
+              var dsec = docSecs[dxi];
+              dsec.style.removeProperty('left');
+              dsec.style.removeProperty('top');
+              dsec.style.removeProperty('width');
+            }
+            slidesNgHideEmptyPages();
+            for (var dlz = docSecs.length - 1; dlz >= 0; dlz--) {
+              if (getComputedStyle(docSecs[dlz]).display !== 'none' && !slidesNgSectionEmpty(docSecs[dlz])) {
+                docSecs[dlz].style.setProperty('page-break-after', 'avoid', 'important');
+                docSecs[dlz].style.setProperty('break-after', 'avoid', 'important');
+                break;
+              }
+            }
+          } catch (err) { console.warn('[slides-ng] print-document cleanup failed', err); }
+        }
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', applyPrintDocumentCleanup);
+        } else {
+          applyPrintDocumentCleanup();
+        }
+        if (typeof Reveal !== 'undefined' && typeof Reveal.on === 'function') {
+          Reveal.on('pdf-ready', applyPrintDocumentCleanup);
+        }
+        if (revealInit && typeof revealInit.then === 'function') {
+          revealInit.then(function () { setTimeout(applyPrintDocumentCleanup, 100); });
+        }
+        setTimeout(applyPrintDocumentCleanup, 800);
         ` : ""}
         ${emitAutoFit ? `
         /* v0.13.33: AUTO-FIT overflowing slides in the LIVE deck (preview
@@ -2051,10 +2263,22 @@ ${sectionsHtml}
             var hideBg = document.documentElement.classList.contains('pdf-hide-backgrounds');
             var revealBg = '#ffffff';
             try {
-              var rEl0 = document.querySelector('.reveal');
-              if (rEl0) {
-                var csBg = getComputedStyle(rEl0).backgroundColor;
-                if (csBg && csBg !== 'rgba(0, 0, 0, 0)' && csBg !== 'transparent') revealBg = csBg;
+              /* Read the theme's own --r-background-color first: our
+               * notes-emphasis CSS forces .reveal to #fff for the white
+               * handout page, so getComputedStyle(.reveal).backgroundColor
+               * always reads white and would render dark-theme headings
+               * white-on-white. */
+              var rootBgVar = getComputedStyle(document.documentElement)
+                .getPropertyValue('--r-background-color')
+                .trim();
+              if (rootBgVar && rootBgVar !== 'transparent' && rootBgVar !== 'rgba(0, 0, 0, 0)') {
+                revealBg = rootBgVar;
+              } else {
+                var rEl0 = document.querySelector('.reveal');
+                if (rEl0) {
+                  var csBg = getComputedStyle(rEl0).backgroundColor;
+                  if (csBg && csBg !== 'rgba(0, 0, 0, 0)' && csBg !== 'transparent') revealBg = csBg;
+                }
               }
             } catch (_) {}
             /* v0.13.18: lay the card out at EXACTLY the configured slide
@@ -2145,6 +2369,15 @@ ${sectionsHtml}
               if (!ppParent) continue;
               while (pp.firstChild) ppParent.insertBefore(pp.firstChild, pp);
               ppParent.removeChild(pp);
+            }
+            var neStacks = document.querySelectorAll('.reveal .slides > section');
+            for (var nsi = 0; nsi < neStacks.length; nsi++) {
+              var nstk = neStacks[nsi];
+              if (nstk.querySelector(':scope > section')) {
+                var nstkParent = nstk.parentNode;
+                while (nstk.firstChild) nstkParent.insertBefore(nstk.firstChild, nstk);
+                nstkParent.removeChild(nstk);
+              }
             }
             /* v0.13.19: ONE uniform zoom for every card — fit the page
              * width AND cap the card at ~52% of one page's height, so
@@ -2325,6 +2558,9 @@ ${sectionsHtml}
         } else {
           applyNotesEmphasisInline();
         }
+        if (typeof Reveal !== 'undefined' && typeof Reveal.on === 'function') {
+          Reveal.on('pdf-ready', applyNotesEmphasisInline);
+        }
         if (revealInit && typeof revealInit.then === 'function') {
           revealInit.then(function () { setTimeout(applyNotesEmphasisInline, 100); });
         }
@@ -2390,7 +2626,17 @@ ${sectionsHtml}
              * This selector covers wrapped (.pdf-page > section), unwrapped
              * (> section), and pre-wrap states alike, so stamping is
              * timing-independent. */
-            var sections = document.querySelectorAll('.reveal .slides > section, .reveal .slides > .pdf-page > section');
+            var rawSections = document.querySelectorAll('.reveal .slides > section, .reveal .slides > .pdf-page > section, .reveal .slides > section > section');
+            var sections = [];
+            for (var ri = 0; ri < rawSections.length; ri++) {
+              var rsec = rawSections[ri];
+              if (rsec.querySelector(':scope > section')) {
+                var stale = rsec.querySelector(':scope > .slides-ng-slide-number-badge');
+                if (stale) stale.remove();
+                continue;
+              }
+              sections.push(rsec);
+            }
             ${forceSlideNumberStamp ? `${typeof pdfTotalSlides === "number" ? `var total = ${pdfTotalSlides};` : `var total = 0;
             for (var st = 0; st < sections.length; st++) if (!slidesNgSectionEmpty(sections[st])) total++;`}
             var num = 0;
@@ -2409,24 +2655,32 @@ ${sectionsHtml}
                * overrode; on a #ffffff section the dark stamp blended
                * with its own slide-card backdrop). A real positioned
                * element with inline-styles is foolproof. */
-              if (!sections[si].querySelector('.slides-ng-slide-number-badge')) {
+              var rootCls = document.documentElement.classList;
+              var inNotesEmphasis = rootCls.contains('notes-emphasis');
+              var inPrintDocument = rootCls.contains('print-document');
+              var anchor = sections[si];
+              if (inNotesEmphasis) {
+                var layout = sections[si].querySelector('.slides-ng-layout');
+                if (layout) anchor = layout;
+              } else if (!inPrintDocument && sections[si].parentElement && sections[si].parentElement.classList.contains('pdf-page')) {
+                anchor = sections[si].parentElement;
+              }
+              var existingBadge =
+                anchor.querySelector(':scope > .slides-ng-slide-number-badge') ||
+                sections[si].querySelector('.slides-ng-slide-number-badge');
+              var badgeText = 'Slide ' + displayNum + ' / ' + total;
+              if (existingBadge) {
+                existingBadge.textContent = badgeText;
+                if (existingBadge.parentElement !== anchor) {
+                  if (getComputedStyle(anchor).position === 'static') {
+                    anchor.style.setProperty('position', 'relative', 'important');
+                  }
+                  anchor.appendChild(existingBadge);
+                }
+              } else {
                 var badge = document.createElement('div');
                 badge.className = 'slides-ng-slide-number-badge';
-                badge.textContent = 'Slide ' + displayNum + ' / ' + total;
-                /* v0.11.72: badge styling adapts to the layout.
-                 *  - notes-emphasis: section is a white page; anchor
-                 *    the badge INSIDE the dark slide-card so it sits
-                 *    over the slide visual. Dark pill, light text.
-                 *  - document / plain slides (page IS slide): section
-                 *    has the theme bg. Use a translucent dark pill
-                 *    with light text — works on any theme bg. */
-                var rootCls = document.documentElement.classList;
-                var inNotesEmphasis = rootCls.contains('notes-emphasis');
-                var anchor = sections[si];
-                if (inNotesEmphasis) {
-                  var layout = sections[si].querySelector('.slides-ng-layout');
-                  if (layout) anchor = layout;
-                }
+                badge.textContent = badgeText;
                 badge.style.cssText =
                   'position:absolute;top:0.25in;right:0.35in;z-index:50;' +
                   'font-size:9pt;padding:3px 8px;border-radius:3px;' +
@@ -2443,14 +2697,18 @@ ${sectionsHtml}
               }
             }` : ""}
             ${forceHeaderText || forceFooterText ? `for (var hi = 0; hi < sections.length; hi++) {
-              ${forceHeaderText ? `var h = document.createElement('div');
-              h.className = 'slides-ng-page-header';
-              h.textContent = ${jsonForScript(forceHeaderText)};
-              sections[hi].insertBefore(h, sections[hi].firstChild);` : ""}
-              ${forceFooterText ? `var f = document.createElement('div');
-              f.className = 'slides-ng-page-footer';
-              f.textContent = ${jsonForScript(forceFooterText)};
-              sections[hi].appendChild(f);` : ""}
+              ${forceHeaderText ? `if (!sections[hi].querySelector(':scope > .slides-ng-page-header')) {
+                var h = document.createElement('div');
+                h.className = 'slides-ng-page-header';
+                h.textContent = ${jsonForScript(forceHeaderText)};
+                sections[hi].insertBefore(h, sections[hi].firstChild);
+              }` : ""}
+              ${forceFooterText ? `if (!sections[hi].querySelector(':scope > .slides-ng-page-footer')) {
+                var f = document.createElement('div');
+                f.className = 'slides-ng-page-footer';
+                f.textContent = ${jsonForScript(forceFooterText)};
+                sections[hi].appendChild(f);
+              }` : ""}
             }` : ""}
             ${forceAutoShrink ? `/* Auto-shrink each slide-page section
              * uniformly (see slidesNgFitToBox). Skipped in notes-emphasis
@@ -2465,6 +2723,9 @@ ${sectionsHtml}
               }
             }` : ""}
           } catch (err) { console.warn('[slides-ng] pdfPostInit error', err); }
+        }
+        if (typeof Reveal !== 'undefined' && typeof Reveal.on === 'function') {
+          Reveal.on('pdf-ready', function () { setTimeout(pdfPostInit, 20); });
         }
         if (revealInit && typeof revealInit.then === 'function') {
           revealInit.then(function () { setTimeout(pdfPostInit, 50); });
