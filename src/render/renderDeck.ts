@@ -9,6 +9,7 @@ import {
 export type { DeckRenderOptions } from "./revealTemplate";
 import { highlight } from "./shiki";
 import { applyStepTransforms } from "./stepTransforms";
+import { findNotesSpan } from "../parser/editSlideNotes";
 import { parseLineStep } from "../parser/lineStep";
 import { renderLineStep } from "./lineStepRenderer";
 import { parseMagicMoveKey } from "../parser/magicMoveKey";
@@ -464,6 +465,17 @@ function attachOriginalSlideNumber(
   return { ...slideHtml, originalSlideNumber: slideNum };
 }
 
+/** The note comment that ends a sub-slide, as written in the file. */
+function trailingNote(part: string): string | undefined {
+  const lines = part.split("\n");
+  const span = findNotesSpan(lines, { startLine: 0, endLine: lines.length });
+  if (!span || span.startCol === undefined || span.endCol === undefined) return undefined;
+  const raw = lines.slice(span.startLine, span.endLine + 1);
+  raw[raw.length - 1] = raw[raw.length - 1].slice(0, span.endCol);
+  raw[0] = raw[0].slice(span.startCol);
+  return raw.join("\n").replace(/^<!--|-->$/g, "").trim();
+}
+
 function slideToHtml(
   slide: Slide,
   md: Marked,
@@ -482,15 +494,16 @@ function slideToHtml(
   // Frontmatter (layout) applies to every part. The `image:` slot
   // attaches to the FIRST sub-slide (it describes the slide's entry).
   // The slide-level speaker note (a TRAILING `<!-- … -->` comment,
-  // which Slidev strips into `slide.note`) was authored after the
-  // last `--`, so it attaches to the LAST sub-slide. Per-part
+  // stripped into `slide.note`) was authored after the last `--`, so it
+  // attaches to the LAST sub-slide. Earlier sub-slides use their own
+  // trailing comment. Per-part
   // `<!-- slide notes="…" -->` annotations still attach to their own
   // sub-slide independently.
   const last = parts.length - 1;
   const verticals = parts.map((part, i) =>
     renderSlidePart(part, slide, md, notesMd, defaults, {
       includeImage: i === 0,
-      note: i === last ? slide.note : undefined,
+      note: i === last ? slide.note : trailingNote(part),
     })
   );
   return { body: "", verticals };

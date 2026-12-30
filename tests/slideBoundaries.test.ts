@@ -609,8 +609,8 @@ describe("note-editing safety with per-slide settings, global autoH1Breaks, and 
     expect(vOutOfRange.range).toBeNull();
     expect(vOutOfRange.reason).toBeDefined();
     // Out-of-range verticalIdx in replaceSlideNotes writes nothing
-    expect(replaceSlideNotes(md, 0, "should not write", { verticalIdx: 5 })).toBe(
-      md
+    expect(() => replaceSlideNotes(md, 0, "should not write", { verticalIdx: 5 })).toThrow(
+      "Nothing was saved"
     );
   });
 });

@@ -446,3 +446,151 @@ describe("no-vanishing-slides and per-slide settings note targeting", function (
     expect(noteIdx).toBeLessThan(slide2Idx);
   });
 });
+
+describe("safe note edits — slide with colon annotation", function () {
+  const COLON_DECK = "Decks/__editable-notes-colon__.md";
+  const COLON_INITIAL = [
+    "---",
+    "slides-ng-theme: black",
+    "---",
+    "",
+    "# Annotated slide",
+    "",
+    "Body text.",
+    "",
+    '<!-- slide: class="hero" -->',
+    "",
+  ].join("\n");
+
+  before(async () => {
+    await detachAll();
+    await browser.executeObsidian(
+      async ({ app }, payload: { path: string; body: string }) => {
+        const { path, body } = payload;
+        const existing = app.vault.getAbstractFileByPath(path);
+        if (existing) {
+          // @ts-expect-error delete accepts TFile at runtime
+          await app.vault.delete(existing);
+        }
+        // @ts-expect-error create returns TFile at runtime
+        await app.vault.create(path, body);
+        const file = app.vault.getAbstractFileByPath(path);
+        // @ts-expect-error openFile accepts TFile at runtime
+        await app.workspace.getLeaf(false).openFile(file);
+        // @ts-expect-error internal API
+        app.commands.executeCommandById("slides-ng:open-preview");
+      },
+      { path: COLON_DECK, body: COLON_INITIAL }
+    );
+    await browser.waitUntil(
+      async () =>
+        (await browser.executeObsidian(
+          ({ app }, t: string) => app.workspace.getLeavesOfType(t).length,
+          PREVIEW
+        )) > 0,
+      { timeout: 10000 }
+    );
+    await switchToSlideFrame();
+    try {
+      await waitForSlides(1, 8000);
+    } finally {
+      await switchToTop();
+    }
+    await browser.executeObsidian(({ app }) => {
+      // @ts-expect-error
+      app.commands.executeCommandById("slides-ng:open-speaker-view");
+    });
+    await browser.waitUntil(
+      async () =>
+        (await browser.executeObsidian(
+          ({ app }, t: string) => app.workspace.getLeavesOfType(t).length,
+          SPEAKER
+        )) > 0,
+      { timeout: 8000 }
+    );
+    await browser.waitUntil(
+      async () => {
+        const t = await browser.execute(() => {
+          const el = document.querySelector(".slides-ng-speaker-position") as HTMLElement | null;
+          return el?.textContent?.trim() ?? "";
+        });
+        return /Slide \d+ of \d+/.test(t);
+      },
+      { timeout: 8000 }
+    );
+  });
+
+  after(async () => {
+    await detachAll();
+    await browser.executeObsidian(async ({ app }, path: string) => {
+      const f = app.vault.getAbstractFileByPath(path);
+      if (f) {
+        // @ts-expect-error delete accepts TFile at runtime
+        await app.vault.delete(f);
+      }
+    }, COLON_DECK);
+  });
+
+  it("does not show or overwrite <!-- slide: class=\"hero\" --> when editing notes", async () => {
+    await browser.execute(() => {
+      const btn = document.querySelector(
+        ".slides-ng-speaker-notes-edit"
+      ) as HTMLButtonElement | null;
+      btn?.click();
+    });
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () => !!document.querySelector(".slides-ng-speaker-notes-textarea")
+        ),
+      { timeout: 3000, timeoutMsg: "edit textarea never appeared" }
+    );
+
+    const initialValue = await browser.execute(() => {
+      const ta = document.querySelector(
+        ".slides-ng-speaker-notes-textarea"
+      ) as HTMLTextAreaElement | null;
+      return ta?.value ?? "";
+    });
+    expect(initialValue).toBe("");
+
+    const newNote = "COLON-ANN-NOTE-" + Date.now();
+    await browser.execute(
+      (note: string) => {
+        const ta = document.querySelector(
+          ".slides-ng-speaker-notes-textarea"
+        ) as HTMLTextAreaElement | null;
+        if (ta) ta.value = note;
+        const buttons = Array.from(
+          document.querySelectorAll(".slides-ng-speaker-notes-actions button")
+        ) as HTMLButtonElement[];
+        const save = buttons.find((b) => (b.textContent ?? "").trim() === "Save");
+        save?.click();
+      },
+      newNote
+    );
+
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () => !document.querySelector(".slides-ng-speaker-notes-textarea")
+        ),
+      { timeout: 5000, timeoutMsg: "edit mode never exited after Save" }
+    );
+
+    const fileBody = await browser.executeObsidian(
+      async ({ app }, path: string) => {
+        const f = app.vault.getAbstractFileByPath(path);
+        if (!f) return "";
+        // @ts-expect-error vault.read accepts TFile
+        return await app.vault.read(f);
+      },
+      COLON_DECK
+    );
+
+    expect(fileBody).toContain('<!-- slide: class="hero" -->');
+    expect(fileBody).toContain("Body text.");
+    expect(fileBody).toContain(`<!-- ${newNote} -->`);
+  });
+});
