@@ -360,3 +360,327 @@ describe("applyElementAnnotations", () => {
     expect(out).toContain('<p class="fragment fade-in">two</p>');
   });
 });
+
+describe("applyElementAnnotations — nested elements and scanner edge cases", () => {
+  test("sibling paragraphs: annotation attaches to the second paragraph, not the first", () => {
+    const html = '<p>a</p>\n<p>b</p>\n<!-- element class="x" -->';
+    const out = applyElementAnnotations(html);
+    expect(out).toBe('<p>a</p>\n<p class="x">b</p>');
+    expect(out).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+  });
+
+  test("nested ul: annotation attaches to outer ul with no sentinel leak", () => {
+    const html = '<ul><li>a<ul><li>b</li></ul></li></ul>\n<!-- element class="x" -->';
+    const out = applyElementAnnotations(html);
+    expect(out).toBe('<ul class="x"><li>a<ul><li>b</li></ul></li></ul>');
+    expect(out).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+  });
+
+  test("nested divs: annotation attaches to outer div with no sentinel leak", () => {
+    const html =
+      '<div class="outer"><div class="inner">hi</div></div>\n<!-- element class="x" -->';
+    const out = applyElementAnnotations(html);
+    expect(out).toBe('<div class="outer x"><div class="inner">hi</div></div>');
+    expect(out).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+  });
+
+  test("three levels of nesting (div and ul)", () => {
+    const divs = '<div><div><div>deep</div></div></div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(divs)).toBe(
+      '<div class="x"><div><div>deep</div></div></div>'
+    );
+
+    const lists =
+      '<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(lists)).toBe(
+      '<ul class="x"><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>'
+    );
+  });
+
+  test("siblings before a nested element: attaches to the second outer element only", () => {
+    const lists =
+      '<ul><li>first</li></ul>\n<ul><li>a<ul><li>b</li></ul></li></ul>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(lists)).toBe(
+      '<ul><li>first</li></ul>\n<ul class="x"><li>a<ul><li>b</li></ul></li></ul>'
+    );
+
+    const divs =
+      '<div>first</div>\n<div><div>second</div></div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(divs)).toBe(
+      '<div>first</div>\n<div class="x"><div>second</div></div>'
+    );
+  });
+
+  test("attribute values containing > on paired, nested, and void elements", () => {
+    expect(mergeOpenTag('<div data-expr="a > b">', { class: "x" })).toBe(
+      '<div data-expr="a > b" class="x">'
+    );
+
+    const paired = '<div data-expr="a > b">hi</div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(paired)).toBe(
+      '<div data-expr="a > b" class="x">hi</div>'
+    );
+
+    const nested =
+      '<div data-expr="a > b"><div title="c > d">inner</div></div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(nested)).toBe(
+      '<div data-expr="a > b" class="x"><div title="c > d">inner</div></div>'
+    );
+
+    const img = '<img src="a.png" alt="a > b">\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(img)).toBe(
+      '<img src="a.png" alt="a > b" class="x">'
+    );
+  });
+
+  test("void elements such as img and hr", () => {
+    expect(
+      applyElementAnnotations('<img src="a.png">\n<!-- element class="x" -->')
+    ).toBe('<img src="a.png" class="x">');
+
+    const selfClosing = applyElementAnnotations(
+      '<img src="a.png" />\n<!-- element class="x" -->'
+    );
+    expect(selfClosing).toMatch(/^<img src="a\.png" class="x"\s*\/?>$/);
+    expect(selfClosing).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+
+    expect(
+      applyElementAnnotations('<hr>\n<!-- element class="divider" -->')
+    ).toBe('<hr class="divider">');
+  });
+
+  test("two annotations in a row on simple, nested, and void elements", () => {
+    const para =
+      '<p>hi</p>\n<!-- element class="a" -->\n<!-- element class="b" data-id="x" -->';
+    expect(applyElementAnnotations(para)).toBe(
+      '<p class="a b" data-id="x">hi</p>'
+    );
+
+    const nested =
+      '<ul><li>a<ul><li>b</li></ul></li></ul>\n<!-- element class="a" -->\n<!-- element class="b" data-id="x" -->';
+    expect(applyElementAnnotations(nested)).toBe(
+      '<ul class="a b" data-id="x"><li>a<ul><li>b</li></ul></li></ul>'
+    );
+
+    const img =
+      '<img src="a.png">\n<!-- element class="a" -->\n<!-- element data-id="x" -->';
+    expect(applyElementAnnotations(img)).toBe(
+      '<img src="a.png" class="a" data-id="x">'
+    );
+  });
+
+  test("annotation inside a list item after a nested list", () => {
+    const html =
+      '<ul><li>a<ul><li>b</li></ul>\n<!-- element class="inner" -->\n</li></ul>';
+    expect(applyElementAnnotations(html)).toBe(
+      '<ul><li>a<ul class="inner"><li>b</li></ul>\n</li></ul>'
+    );
+
+    const multiLevel =
+      '<ul><li>a<ul><li>b</li></ul>\n<!-- element class="inner" -->\n</li>\n<!-- element class="item" -->\n</ul>\n<!-- element class="outer" -->';
+    expect(applyElementAnnotations(multiLevel)).toBe(
+      '<ul class="outer"><li class="item">a<ul class="inner"><li>b</li></ul>\n</li>\n</ul>'
+    );
+  });
+
+  test("merging with existing class and style attributes on nested elements", () => {
+    const html =
+      '<div class="card" style="color: red;"><div class="body">hi</div></div>\n<!-- element class="fragment" style="opacity: 0.5" data-id="c1" -->';
+    expect(applyElementAnnotations(html)).toBe(
+      '<div class="card fragment" style="color: red; opacity: 0.5" data-id="c1"><div class="body">hi</div></div>'
+    );
+  });
+
+  test("tags whose names share a prefix (<p> and <pre>)", () => {
+    const sibling =
+      '<p>intro</p>\n<pre><code>x</code></pre>\n<!-- element class="code-step" -->';
+    expect(applyElementAnnotations(sibling)).toBe(
+      '<p>intro</p>\n<pre class="code-step"><code>x</code></pre>'
+    );
+
+    const pInsidePre =
+      '<pre><p>inside</p></pre>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(pInsidePre)).toBe(
+      '<pre class="x"><p>inside</p></pre>'
+    );
+
+    const preInsideP =
+      '<p><pre>inside</pre></p>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(preInsideP)).toBe(
+      '<p class="x"><pre>inside</pre></p>'
+    );
+  });
+
+  test("same-named tags inside HTML comments or escaped code text", () => {
+    const openInComment =
+      '<div><!-- <div> -->hi</div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(openInComment)).toBe(
+      '<div class="x"><!-- <div> -->hi</div>'
+    );
+
+    const closeInComment =
+      '<div><!-- </div> -->hi</div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(closeInComment)).toBe(
+      '<div class="x"><!-- </div> -->hi</div>'
+    );
+
+    const escapedPre =
+      '<pre><code>&lt;pre&gt;nested&lt;/pre&gt;</code></pre>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(escapedPre)).toBe(
+      '<pre class="x"><code>&lt;pre&gt;nested&lt;/pre&gt;</code></pre>'
+    );
+
+    const escapedDiv =
+      '<div><code>&lt;div&gt;literal&lt;/div&gt;</code></div>\n<!-- element class="x" -->';
+    expect(applyElementAnnotations(escapedDiv)).toBe(
+      '<div class="x"><code>&lt;div&gt;literal&lt;/div&gt;</code></div>'
+    );
+  });
+
+  test("annotation with no matching element before it is dropped cleanly", () => {
+    const atStart = applyElementAnnotations(
+      '<!-- element class="orphan" -->\n<p>after</p>'
+    );
+    expect(atStart).not.toContain("<!-- element");
+    expect(atStart).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(atStart).toContain("<p>after</p>");
+
+    const afterText = applyElementAnnotations(
+      'plain text <!-- element class="orphan" -->'
+    );
+    expect(afterText).not.toContain("<!-- element");
+    expect(afterText).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(afterText.trim()).toBe("plain text");
+
+    const afterOpenTag = applyElementAnnotations(
+      '<div><!-- element class="orphan" -->hi</div>'
+    );
+    expect(afterOpenTag).toBe("<div>hi</div>");
+
+    const afterUnmatchedClose = applyElementAnnotations(
+      '</div>\n<!-- element class="orphan" -->'
+    );
+    expect(afterUnmatchedClose).not.toContain("<!-- element");
+    expect(afterUnmatchedClose).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(afterUnmatchedClose).toContain("</div>");
+  });
+
+  test("optional colon form `element:` works on siblings, nested elements, and void elements", () => {
+    expect(
+      applyElementAnnotations('<p>a</p>\n<p>b</p>\n<!-- element: class="x" -->')
+    ).toBe('<p>a</p>\n<p class="x">b</p>');
+
+    expect(
+      applyElementAnnotations(
+        '<ul><li>a<ul><li>b</li></ul></li></ul>\n<!-- element: class="x" -->'
+      )
+    ).toBe('<ul class="x"><li>a<ul><li>b</li></ul></li></ul>');
+
+    expect(
+      applyElementAnnotations('<img src="a.png">\n<!-- element: class="x" -->')
+    ).toBe('<img src="a.png" class="x">');
+  });
+});
+
+describe("renderDeck integration — nested element annotations", () => {
+  test("nested Markdown list followed by element annotation (mid-slide and trailing)", async () => {
+    const { renderDeck } = await import("../src/render/renderDeck");
+    const md = `---
+---
+
+# Nested List
+
+- outer item
+  - inner item
+<!-- element class="fragment" -->
+
+After the list.
+`;
+    const html = renderDeck(md);
+    const slideStart = html.indexOf("Nested List</h1>");
+    const slideEnd = html.indexOf("</section>", slideStart);
+    const slideBody = html.substring(slideStart, slideEnd);
+    expect(slideBody).toContain('<ul class="fragment">');
+    expect(slideBody).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(slideBody).not.toContain("<!-- element");
+  });
+
+  test("trailing element annotation on nested Markdown list at end of slide", async () => {
+    const { renderDeck } = await import("../src/render/renderDeck");
+    const md = `---
+---
+
+# Trailing Nested List
+
+- first
+  - second
+    - third
+
+<!-- element: class="fragment" data-id="tree" -->
+`;
+    const html = renderDeck(md);
+    const slideStart = html.indexOf("Trailing Nested List</h1>");
+    const slideEnd = html.indexOf("</section>", slideStart);
+    const slideBody = html.substring(slideStart, slideEnd);
+    expect(slideBody).toContain('<ul class="fragment" data-id="tree">');
+    expect(slideBody).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(slideBody).not.toContain("<!-- element");
+  });
+
+  test("nested ::: fenced boxes followed by element annotation", async () => {
+    const { renderDeck } = await import("../src/render/renderDeck");
+    const md = `---
+---
+
+# Fenced Boxes
+
+:::: outer
+
+Outer text
+
+::: inner
+
+Inner text
+
+:::
+
+::::
+<!-- element class="fragment" style="border: 1px solid red" -->
+
+Footer.
+`;
+    const html = renderDeck(md);
+    const slideStart = html.indexOf("Fenced Boxes</h1>");
+    const slideEnd = html.indexOf("</section>", slideStart);
+    const slideBody = html.substring(slideStart, slideEnd);
+    expect(slideBody).toContain(
+      '<div class="outer fragment" style="border: 1px solid red">'
+    );
+    expect(slideBody).toContain('<div class="inner">');
+    expect(slideBody).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(slideBody).not.toContain("<!-- element");
+  });
+
+  test("fenced code block containing HTML tags followed by element annotation", async () => {
+    const { renderDeck } = await import("../src/render/renderDeck");
+    const md = `---
+---
+
+# Code Example
+
+\`\`\`html
+<div><span>nested</span></div>
+\`\`\`
+<!-- element class="fragment" -->
+
+Done.
+`;
+    const html = renderDeck(md);
+    const slideStart = html.indexOf("Code Example</h1>");
+    const slideEnd = html.indexOf("</section>", slideStart);
+    const slideBody = html.substring(slideStart, slideEnd);
+    expect(slideBody).toMatch(/<pre[^>]*class="[^"]*\bfragment\b[^"]*"/);
+    expect(slideBody).not.toContain("__SLIDES_NG_ELEMENT_ANNOTATION__");
+    expect(slideBody).not.toContain("<!-- element");
+  });
+});
