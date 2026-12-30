@@ -21,6 +21,7 @@ import {
 } from "../parser/obsidianEmbeds";
 import { splitSlots, hasSlots } from "./slots";
 import { applyLayout } from "./layouts";
+import { acceptedSlotsFor } from "./layoutSchemas";
 import {
   extractSlideAttrs,
   renderAttrs,
@@ -554,9 +555,12 @@ function renderSlidePart(
   // 2. Every slide flows through a layout, even `default`, so the iframe
   //    CSS can target `.slides-ng-layout` uniformly. Slot splitting only
   //    matters when the content actually uses `::name::` markers — for
-  //    the common case, there's exactly one slot (`default`).
+  //    the common case, there's exactly one slot (`default`). Only slots
+  //    consumed by the active layout split content; unused or misspelled
+  //    markers keep their text in source order.
+  const allowedSlots = new Set(acceptedSlotsFor(layoutName));
   const slotMarkdown = hasSlots(cleanedContent)
-    ? splitSlots(cleanedContent)
+    ? splitSlots(cleanedContent, allowedSlots)
     : { default: cleanedContent };
 
   const slotHtml: Record<string, string> = {};
@@ -568,17 +572,22 @@ function renderSlidePart(
 
   // 4. Image-layout support: when `slides-ng-image:` (or the legacy
   //    `image:` for back-compat) is set in the slide frontmatter,
-  //    inject a synthesized `image` slot. The image-* layouts read
-  //    this slot; non-image layouts ignore it.
+  //    inject a synthesized `image` slot for image-* layouts. Non-image
+  //    layouts ignore frontmatter `image:`.
+  const isImageLayout =
+    layoutName === "image" ||
+    layoutName === "image-left" ||
+    layoutName === "image-right";
   const fmImage = readStringFrontmatter(
     slide.frontmatter,
     "slides-ng-image",
     "image"
   );
-  if (opts.includeImage && fmImage && fmImage.length > 0) {
+  if (isImageLayout && opts.includeImage && fmImage && fmImage.length > 0) {
     const resolved = defaults.resolveImage ? defaults.resolveImage(fmImage) : null;
     const src = resolved ?? fmImage;
-    slotHtml.image = `<img class="slides-ng-image" src="${escapeAttrValue(src)}" alt="">`;
+    const imgTag = `<img class="slides-ng-image" src="${escapeAttrValue(src)}" alt="">`;
+    slotHtml.image = slotHtml.image ? `${imgTag}\n${slotHtml.image}` : imgTag;
   }
 
   const body = applyLayout(layoutName, slotHtml);

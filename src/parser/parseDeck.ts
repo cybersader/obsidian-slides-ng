@@ -1,5 +1,6 @@
 import { parseSync } from "@slidev/parser/core";
 import type { SlidevMarkdown, SourceSlideInfo } from "@slidev/types";
+import { parseAnnotationComment } from "./annotations";
 
 /**
  * A single slide in our internal representation. Wraps Slidev's
@@ -37,13 +38,10 @@ export interface Deck {
  * v0.11.47: accept both canonical (`slide attr=...`) and Slides-
  * Extended colon form (`slide: attr=...`). When @slidev/parser pulls
  * the annotation comment into `.note`, it strips the `<!-- -->` but
- * leaves any leading colon. Without the optional `:?`, colon-form
- * annotations leak into speaker notes verbatim — user-reported in
- * v0.11.46 where every PDF page showed the literal raw annotation
- * as the speaker note. The reInjected output drops the colon so the
- * downstream annotation parser sees canonical form.
+ * leaves any leading colon. Strict attribute parsing in
+ * `parseAnnotationComment` ensures ordinary speaker notes that happen
+ * to start with lowercase `slide` or `element` stay speaker notes.
  */
-const RECLASSIFY_NOTE_RE = /^\s*(slide|element):?\s+([\s\S]*?)\s*$/;
 
 /**
  * v0.11.5: cheap regex peek into the top-of-file frontmatter to find
@@ -96,14 +94,14 @@ function reclassifyNote(slide: SourceSlideInfo): {
   if (!slide.note) {
     return { content: slide.content, note: undefined };
   }
-  const m = RECLASSIFY_NOTE_RE.exec(slide.note);
-  if (!m) {
+  const parsed = parseAnnotationComment(slide.note);
+  if (!parsed) {
     return { content: slide.content, note: slide.note };
   }
   // Re-inject as a proper HTML comment at the end of content so the
   // annotation parser (extractSlideAttrs / applyElementAnnotations)
   // picks it up. The kind is preserved (`slide` or `element`).
-  const reInjected = `\n\n<!-- ${m[1]} ${m[2]} -->`;
+  const reInjected = `\n\n<!-- ${parsed.kind} ${parsed.rawAttrs} -->`;
   return { content: slide.content + reInjected, note: undefined };
 }
 
