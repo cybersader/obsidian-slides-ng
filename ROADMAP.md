@@ -8,9 +8,9 @@ move between sections as work happens. Released versions live in
 
 ### 1.0.0 (tentative) — reverse-follow + presenter overlays + slide-range PDF
 
-- **Reverse follow** — shipped in 0.13.6: the editor caret follows the slide shown in the preview, including vertical sub-slides. Steps within a slide no longer move the caret (fixed after 0.13.36, not yet released).
+- **Reverse follow** — shipped in 0.13.6: the editor caret follows the slide shown in the preview, including vertical sub-slides. Steps within a slide no longer move the caret (fixed in 0.13.37).
 - **Presenter overlay tools** — drawing layer, laser pointer, color swatches (Slides-Extended parity)
-- **PDF slide-range** — built, not yet released: the PDF export dialog has a "Slides to export" field that takes input such as `1-5,8`
+- **PDF slide-range** — shipped in 0.13.37: the PDF export dialog has a "Slides to export" field that takes input such as `1-5,8`
 
 ## Shipped
 

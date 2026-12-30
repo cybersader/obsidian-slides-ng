@@ -6,6 +6,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.37] — 2026-12-29
+
+Please update if you edit speaker notes in the speaker view. Earlier
+versions could delete slide text or save a note to the wrong slide.
+
+### Fixed
+
+- **Saving a speaker note no longer changes other text.** Before, a save
+  could delete text between two comments, replace a slide's
+  `<!-- slide: ... -->` styling, or write the note into a slide's settings.
+  If a note cannot be stored safely, the plugin now says so and saves
+  nothing.
+- **The speaker view no longer gets stuck on the wrong slide** when it is
+  opened right after the preview. Notes on vertical sub-slides are saved to
+  the sub-slide being shown.
+- **Slides no longer vanish when their text starts right after `---`.**
+  Lines there count as slide settings only when they include a known
+  setting such as `layout: center`. Anything else shows as a slide.
+- **Text around column markers is kept.** Text above `::left::` shows over
+  the columns, and text under a misspelled column or layout name still
+  shows. Code examples that contain these markers are left alone.
+- **Annotations on nested lists and boxes** reach the right element.
+- **Steps within a slide no longer move the editor caret.**
+- **Cleaner PDF pages.** Blank extra pages are gone, speaker notes print
+  only when turned on, and "Hide slide backgrounds" keeps text readable on
+  dark themes. The document layout now prints portrait pages and follows
+  the page margin setting.
+- **Smart wrap** (experimental) keeps the text before the first heading.
+
+### Added
+
+- **Choose which slides go into a PDF.** The export dialog accepts input
+  such as `1-5,8` and explains what is wrong with input it cannot use.
+
+### Changed
+
+- The slide number stamp in PDFs now counts top-level slides, so it matches
+  the numbers the export dialog accepts.
+- Custom settings alone, such as `status: done`, now show as slide text.
+  Put them next to a known setting to keep them as settings.
+
 ## [0.11.48] — 2026-05-15
 
 ### Added
