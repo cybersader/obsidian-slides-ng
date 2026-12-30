@@ -30,7 +30,11 @@ import {
   buildImageDataUriResolver,
   sharedImageDataUriCache,
 } from "./export/imageDataUris";
-import { readSlideNotes, replaceSlideNotes } from "./parser/editSlideNotes";
+import {
+  readSlideNotes,
+  replaceSlideNotes,
+  resolveTargetSlideRange,
+} from "./parser/editSlideNotes";
 import type {
   SlidesNGSettings,
   SceneDefinition,
@@ -55,6 +59,7 @@ export const VIEW_TYPE_SLIDES_NG_SPEAKER = "slides-ng-speaker";
 
 interface PreviewState {
   currentIdx: number;
+  currentVIdx?: number;
   fragmentIdx: number;
   totalSlides: number;
   isBlackout: boolean;
@@ -1319,6 +1324,10 @@ export class SlidesNGSpeakerView extends ItemView {
     if (this.notesEditing || !this.notesEl) return;
     const deckPath = this.findPreviewDeckPath();
     const currentIdx = this.state?.currentIdx;
+    const currentVIdx =
+      typeof this.state?.currentVIdx === "number" ? this.state.currentVIdx : 0;
+    const expectedHorizontalCount = this.state?.slides?.length;
+    const expectedTotalSlides = this.state?.totalSlides;
     if (!deckPath || typeof currentIdx !== "number") {
       new Notice("Open a deck first.");
       return;
@@ -1329,7 +1338,22 @@ export class SlidesNGSpeakerView extends ItemView {
       return;
     }
     const markdown = await this.app.vault.read(file);
-    const currentNotes = readSlideNotes(markdown, currentIdx);
+    const noteOpts = {
+      autoH1Breaks: this.getSettings?.()?.autoH1Breaks,
+      verticalIdx: currentVIdx,
+    };
+    const initialTarget = resolveTargetSlideRange(markdown, currentIdx, {
+      ...noteOpts,
+      expectedHorizontalCount,
+      expectedTotalSlides,
+    });
+    if (!initialTarget.range) {
+      new Notice(
+        "Could not locate this slide in the file. Reload the preview and try again."
+      );
+      return;
+    }
+    const currentNotes = readSlideNotes(markdown, currentIdx, noteOpts);
 
     this.notesEditing = true;
     this.notesEl.empty();
@@ -1364,7 +1388,22 @@ export class SlidesNGSpeakerView extends ItemView {
         // since we entered edit mode — e.g. another save from the
         // editor). Then write back the updated slice.
         const fresh = await this.app.vault.read(file);
-        const updated = replaceSlideNotes(fresh, currentIdx, newValue);
+        const saveOpts = {
+          autoH1Breaks: this.getSettings?.()?.autoH1Breaks,
+          verticalIdx: currentVIdx,
+        };
+        const target = resolveTargetSlideRange(fresh, currentIdx, {
+          ...saveOpts,
+          expectedHorizontalCount,
+          expectedTotalSlides,
+        });
+        if (!target.range) {
+          new Notice(
+            "Could not locate this slide in the file. Nothing was saved."
+          );
+          return;
+        }
+        const updated = replaceSlideNotes(fresh, currentIdx, newValue, saveOpts);
         await this.app.vault.modify(file, updated);
       } catch (err) {
         new Notice(

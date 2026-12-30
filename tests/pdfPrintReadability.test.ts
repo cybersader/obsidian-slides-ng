@@ -365,10 +365,11 @@ describe.skipIf(!CHROME_BIN)("real headless Chrome PDF print verification", () =
       }
     }
 
-    // Conference talk (9 slides; slide 5 has 4 code line-step fragments under
-    // reveal's pdfSeparateFragments: true -> 12 slide states total): page count
-    // must be deterministic across runs and have zero blank background-only pages
-    // (previously doubled to 18 pages with blank overflow pages).
+    // Conference talk (10 slides including "Who am I"; slide 6 has 4 code
+    // line-step fragments under reveal's pdfSeparateFragments: true -> 13 slide
+    // states total): page count must be deterministic across runs and have zero
+    // blank background-only pages (previously doubled to 18+ pages with blank
+    // overflow pages).
     const confMd = readFileSync("e2e-vault/Decks/01-conference-talk.md", "utf-8");
     const page1 = await renderAndOpen(
       "conf-doc-1",
@@ -388,8 +389,8 @@ describe.skipIf(!CHROME_BIN)("real headless Chrome PDF print verification", () =
       const n1 = countPdfPages(pdf1);
       const n2 = countPdfPages(pdf2);
       expect(n1).toBe(n2);
-      expect(n1).toBeGreaterThanOrEqual(12);
-      expect(n1).toBeLessThanOrEqual(13);
+      expect(n1).toBeGreaterThanOrEqual(13);
+      expect(n1).toBeLessThanOrEqual(14);
       // Verify every page in the printed PDF contains readable text (no blank pages).
       const pdfPath = join(workDir, "conf-doc-1.pdf");
       writeFileSync(pdfPath, pdf1);

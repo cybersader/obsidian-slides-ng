@@ -1,5 +1,6 @@
 import { Marked, type Tokens } from "marked";
 import { parseDeck, type Deck, type Slide } from "../parser/parseDeck";
+import { splitVerticalSlidesContent } from "../parser/slideBoundaries";
 import {
   buildIframeHtml,
   type DeckRenderOptions,
@@ -444,22 +445,7 @@ function resolveBackgroundAttrs(
  * no vertical separators — the overwhelmingly common case.
  */
 function splitVerticalSlides(content: string): string[] {
-  const lines = content.split("\n");
-  const parts: string[][] = [[]];
-  let inFenced = false;
-  for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) inFenced = !inFenced;
-    if (!inFenced && /^\s*--\s*$/.test(line)) {
-      parts.push([]);
-    } else {
-      parts[parts.length - 1].push(line);
-    }
-  }
-  const joined = parts.map((p) => p.join("\n"));
-  // Drop empty leading/trailing parts (e.g. a stray `--` at the end),
-  // but always keep at least one part.
-  const nonEmpty = joined.filter((p) => p.trim().length > 0);
-  return nonEmpty.length > 0 ? nonEmpty : [joined[0] ?? ""];
+  return splitVerticalSlidesContent(content);
 }
 
 function attachOriginalSlideNumber(

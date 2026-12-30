@@ -1,9 +1,17 @@
-import { parseSync } from "@slidev/parser/core";
-import type { SlidevMarkdown, SourceSlideInfo } from "@slidev/types";
+import {
+  advanceHtmlComment,
+  findTopFrontmatterEnd,
+  isClosingFence,
+  matchOpeningFence,
+  peekTopFrontmatterFlag,
+  peekTopFrontmatterRaw,
+  scanDeckSlides,
+  splitLinesNoCR,
+  type CodeFenceState,
+} from "./slideBoundaries";
 
 /**
- * A single slide in our internal representation. Wraps Slidev's
- * SourceSlideInfo with the fields the renderer actually consumes.
+ * A single slide in our internal representation.
  */
 export interface Slide {
   /** Markdown content of the slide body (frontmatter and notes already stripped). */
@@ -12,7 +20,7 @@ export interface Slide {
   frontmatter: Record<string, unknown>;
   /** Speaker notes (from `<!-- ... -->` at slide end). */
   note?: string;
-  /** Optional explicit title (from H1). */
+  /** Optional explicit title (from frontmatter or first heading). */
   title?: string;
 }
 
@@ -27,29 +35,17 @@ export interface Deck {
 }
 
 /**
- * @slidev/parser pulls the last HTML comment in a slide into `note`, with
- * the `<!-- -->` delimiters stripped. That means `<!-- element class="x" -->`
- * trailing a paragraph gets misclassified as a speaker note. This regex
- * recognises the misclassification so we can re-inject those markers back
- * into the slide's content and let the annotation pipeline handle them.
- */
-/*
- * v0.11.47: accept both canonical (`slide attr=...`) and Slides-
- * Extended colon form (`slide: attr=...`). When @slidev/parser pulls
- * the annotation comment into `.note`, it strips the `<!-- -->` but
- * leaves any leading colon. Without the optional `:?`, colon-form
- * annotations leak into speaker notes verbatim — user-reported in
- * v0.11.46 where every PDF page showed the literal raw annotation
- * as the speaker note. The reInjected output drops the colon so the
- * downstream annotation parser sees canonical form.
+ * Trailing HTML comments at the end of a slide are extracted into `note`,
+ * with the `<!-- -->` delimiters stripped. That means `<!-- element class="x" -->`
+ * or `<!-- slide: ... -->` trailing a paragraph gets misclassified as a speaker
+ * note. This regex recognises the misclassification so we can re-inject those
+ * markers back into the slide's content and let the annotation pipeline handle them.
  */
 const RECLASSIFY_NOTE_RE = /^\s*(slide|element):?\s+([\s\S]*?)\s*$/;
 
 /**
  * v0.11.5: cheap regex peek into the top-of-file frontmatter to find
- * a boolean-ish value for a single named key. Avoids parsing the
- * whole YAML for a single override flag during the pre-parse step
- * (we'd be paying that cost on EVERY render). Returns `undefined`
+ * a boolean-ish value for a single named key. Returns `undefined`
  * when the key is absent so callers can distinguish "not set" from
  * "set to false."
  */
@@ -57,12 +53,7 @@ export function peekFrontmatterFlag(
   markdown: string,
   key: string
 ): boolean | undefined {
-  const raw = peekFrontmatterRaw(markdown, key);
-  if (raw === undefined) return undefined;
-  const val = raw.toLowerCase();
-  if (val === "true" || val === "yes" || val === "1") return true;
-  if (val === "false" || val === "no" || val === "0") return false;
-  return undefined;
+  return peekTopFrontmatterFlag(markdown, key);
 }
 
 /**
@@ -74,139 +65,194 @@ export function peekFrontmatterRaw(
   markdown: string,
   key: string
 ): string | undefined {
-  if (!(markdown.startsWith("---\n") || markdown.startsWith("---\r\n"))) {
-    return undefined;
-  }
-  const end = markdown.indexOf("\n---", 4);
-  if (end === -1) return undefined;
-  const fm = markdown.slice(0, end);
-  const re = new RegExp(
-    `^${key.replace(/[-/\\^$*+?.()|[\\]{}]/g, "\\$&")}\\s*:\\s*(.*)$`,
-    "m"
-  );
-  const m = re.exec(fm);
-  if (!m) return undefined;
-  return m[1].trim().toLowerCase().replace(/^["']|["']$/g, "");
+  return peekTopFrontmatterRaw(markdown, key);
 }
 
-function reclassifyNote(slide: SourceSlideInfo): {
+function extractTrailingNoteAndContent(rawBody: string): {
   content: string;
   note: string | undefined;
 } {
-  if (!slide.note) {
-    return { content: slide.content, note: undefined };
+  let content = rawBody.trim();
+  let note: string | undefined;
+  const comments = Array.from(content.matchAll(/<!--([\s\S]*?)-->/g));
+  if (comments.length > 0) {
+    const last = comments[comments.length - 1];
+    if (
+      last.index !== undefined &&
+      last.index + last[0].length >= content.length
+    ) {
+      note = last[1].trim();
+      content = content.slice(0, last.index).trim();
+    }
   }
-  const m = RECLASSIFY_NOTE_RE.exec(slide.note);
+  return { content, note };
+}
+
+function reclassifyNote(
+  rawContent: string,
+  rawNote: string | undefined
+): {
+  content: string;
+  note: string | undefined;
+} {
+  if (!rawNote) {
+    return { content: rawContent, note: undefined };
+  }
+  const m = RECLASSIFY_NOTE_RE.exec(rawNote);
   if (!m) {
-    return { content: slide.content, note: slide.note };
+    return { content: rawContent, note: rawNote };
   }
   // Re-inject as a proper HTML comment at the end of content so the
   // annotation parser (extractSlideAttrs / applyElementAnnotations)
   // picks it up. The kind is preserved (`slide` or `element`).
   const reInjected = `\n\n<!-- ${m[1]} ${m[2]} -->`;
-  return { content: slide.content + reInjected, note: undefined };
+  return { content: rawContent + reInjected, note: undefined };
+}
+
+function extractSlideTitle(
+  content: string,
+  frontmatter: Record<string, unknown>
+): string | undefined {
+  if (typeof frontmatter.title === "string" && frontmatter.title.length > 0) {
+    return frontmatter.title;
+  }
+  if (typeof frontmatter.name === "string" && frontmatter.name.length > 0) {
+    return frontmatter.name;
+  }
+  const match = content.match(/^(#+) (.*)$/m);
+  return match?.[2]?.trim();
 }
 
 /**
- * v0.11.5: pre-parse step that turns every top-level `#` heading into
- * the start of a new slide. Lets users author decks as plain markdown
- * outlines without remembering the `---` separator convention. The
- * frontmatter block (first `---\n…\n---` pair at the very top) is
- * NOT touched. Existing `---` separators are preserved — they aren't
- * doubled-up if a `#` heading already follows one.
+ * v0.11.5: pre-parse helper that turns every top-level `#` heading into
+ * the start of a new slide. The top-of-file frontmatter block is not
+ * touched, and existing `---` separators, fenced code blocks (```` ``` ````
+ * and `~~~`), and multi-line HTML comments are respected.
  *
- * Pure function so it can be unit-tested in isolation.
+ * Retained as an exported pure helper for tests and callers; `parseDeck`
+ * itself splits directly via `scanDeckSlides` so all slide counters share
+ * exact original line numbers.
  */
 export function injectH1SlideBreaks(markdown: string): string {
-  // Detect + skip the frontmatter block (if any) so we don't insert
-  // a break before the very first `#` after frontmatter.
-  let cursor = 0;
-  let body = markdown;
-  if (markdown.startsWith("---\n") || markdown.startsWith("---\r\n")) {
-    const end = markdown.indexOf("\n---", 4);
-    if (end !== -1) {
-      // Include the trailing newline after the closing `---` if present.
-      const next = markdown.indexOf("\n", end + 1);
-      cursor = next === -1 ? markdown.length : next + 1;
-      body = markdown.slice(cursor);
-    }
-  }
-  // Walk lines; on the FIRST `# ` heading we leave it alone (it's the
-  // current first slide). On every subsequent `# ` heading, prefix a
-  // `---` separator unless one already precedes it.
-  const lines = body.split("\n");
-  const out: string[] = [];
-  let seenFirstH1 = false;
-  let inFenced = false;
-  for (let i = 0; i < lines.length; i++) {
+  const rawLines = markdown.split("\n");
+  const lines = splitLinesNoCR(markdown);
+  const topFmClose = findTopFrontmatterEnd(lines);
+  const startIdx = topFmClose !== -1 ? topFmClose + 1 : 0;
+
+  const out: string[] = rawLines.slice(0, startIdx);
+  let hasBodyContent = false;
+  let fence: CodeFenceState | null = null;
+  let inHtmlComment = false;
+
+  for (let i = startIdx; i < lines.length; i++) {
+    const rawLine = rawLines[i];
     const line = lines[i];
-    // Track fenced code blocks so we don't insert breaks inside them.
-    if (/^```/.test(line)) inFenced = !inFenced;
-    const isH1 = !inFenced && /^#\s/.test(line);
-    if (isH1) {
-      if (!seenFirstH1) {
-        seenFirstH1 = true;
-        out.push(line);
+
+    if (fence !== null) {
+      if (isClosingFence(line, fence)) fence = null;
+      if (line.trim().length > 0) hasBodyContent = true;
+      out.push(rawLine);
+      continue;
+    }
+
+    if (inHtmlComment) {
+      inHtmlComment = advanceHtmlComment(line, true);
+      if (line.trim().length > 0) hasBodyContent = true;
+      out.push(rawLine);
+      continue;
+    }
+
+    const opened = matchOpeningFence(line);
+    if (opened !== null) {
+      fence = opened;
+      hasBodyContent = true;
+      out.push(rawLine);
+      continue;
+    }
+
+    if (/^-{3,}[ \t]*$/.test(line)) {
+      hasBodyContent = false;
+      out.push(rawLine);
+      continue;
+    }
+
+    if (/^#\s/.test(line)) {
+      if (!hasBodyContent) {
+        hasBodyContent = true;
+        inHtmlComment = advanceHtmlComment(line, false);
+        out.push(rawLine);
         continue;
       }
       // Walk back past blank lines to see if the previous non-blank
       // line is already a `---` separator.
       let j = out.length - 1;
-      while (j >= 0 && out[j].trim() === "") j--;
-      const prevNonBlank = j >= 0 ? out[j].trim() : "";
-      if (prevNonBlank === "---") {
-        out.push(line);
+      while (j >= startIdx && out[j].trim() === "") j--;
+      const prevNonBlank = j >= startIdx ? out[j].trim() : "";
+      if (/^-{3,}$/.test(prevNonBlank)) {
+        hasBodyContent = true;
+        inHtmlComment = advanceHtmlComment(line, false);
+        out.push(rawLine);
         continue;
       }
-      // Insert a separator with surrounding blank lines for safety.
       out.push("", "---", "");
-      out.push(line);
+      out.push(rawLine);
+      hasBodyContent = true;
+      inHtmlComment = advanceHtmlComment(line, false);
       continue;
     }
-    out.push(line);
+
+    inHtmlComment = advanceHtmlComment(line, false);
+    if (line.trim().length > 0) hasBodyContent = true;
+    out.push(rawLine);
   }
-  return markdown.slice(0, cursor) + out.join("\n");
+
+  return out.join("\n");
 }
 
 /**
  * Parse a markdown source string into our Deck representation.
  *
+ * Uses `scanDeckSlides` so the rendered deck and all line-counting helpers
+ * (`findSlideRanges`, `slideIndexFromCursor`, `sourceLineForSlide`) agree
+ * on slide boundaries and counts.
+ *
  * @param markdown raw markdown source (the file's contents)
- * @param filepath used only for error reporting; can be a virtual path
+ * @param _filepath retained for signature compatibility
  * @param options.autoH1Breaks when true, every top-level `#` heading
  *   starts a new slide automatically (v0.11.5+). Default false.
  */
 export function parseDeck(
   markdown: string,
-  filepath = "deck.md",
+  _filepath = "deck.md",
   options: { autoH1Breaks?: boolean } = {}
 ): Deck {
-  // v0.11.5: optional pre-parse to inject `---` before each H1.
-  // Frontmatter override `slides-ng-auto-h1-breaks: true` takes
-  // priority over the setting if either is set — checked here via
-  // a small regex peek so we don't pay for a full YAML parse.
-  const fmOverride = peekFrontmatterFlag(markdown, "slides-ng-auto-h1-breaks");
-  const enabled = fmOverride !== undefined ? fmOverride : !!options.autoH1Breaks;
-  const source = enabled ? injectH1SlideBreaks(markdown) : markdown;
-  const parsed: SlidevMarkdown = parseSync(source, filepath);
+  const lines = splitLinesNoCR(markdown);
+  const boundaries = scanDeckSlides(markdown, {
+    autoH1Breaks: options.autoH1Breaks,
+  });
 
-  const slides: Slide[] = parsed.slides.map((s: SourceSlideInfo) => {
-    const { content, note } = reclassifyNote(s);
+  const errors: { row: number; message: string }[] = [];
+  const slides: Slide[] = boundaries.map((b) => {
+    if (b.frontmatterErrors.length > 0) {
+      errors.push(...b.frontmatterErrors);
+    }
+    const rawBody = lines.slice(b.contentStartLine, b.endLine).join("\n");
+    const extracted = extractTrailingNoteAndContent(rawBody);
+    const { content, note } = reclassifyNote(extracted.content, extracted.note);
+    const title = extractSlideTitle(content, b.frontmatter);
     return {
       content,
-      frontmatter: s.frontmatter,
+      frontmatter: b.frontmatter,
       note,
-      title: s.title,
+      title,
     };
   });
 
-  // First slide's frontmatter is conventionally the deck-level headmatter
-  // in Slidev's flavor. If absent, fall back to an empty object.
   const headmatter = slides.length > 0 ? slides[0].frontmatter : {};
 
   return {
     headmatter,
     slides,
-    errors: parsed.errors ?? [],
+    errors,
   };
 }

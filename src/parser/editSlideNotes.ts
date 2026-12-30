@@ -20,7 +20,7 @@
  *     line as a slide break, matching `parseDeck`'s behaviour.
  */
 
-import { peekFrontmatterFlag } from "./parseDeck";
+import { scanDeckSlides } from "./slideBoundaries";
 
 export interface SlideRange {
   /** Inclusive — first line of the slide's content. */
@@ -29,88 +29,105 @@ export interface SlideRange {
   endLine: number;
 }
 
+export interface SlideNotesOptions {
+  /** Global `autoH1Breaks` setting (frontmatter override still takes precedence). */
+  autoH1Breaks?: boolean;
+  /** 0-based vertical sub-slide index within the horizontal slide. */
+  verticalIdx?: number;
+}
+
+export interface TargetSlideOptions extends SlideNotesOptions {
+  /** Horizontal slide count reported by the preview, used to verify file sync. */
+  expectedHorizontalCount?: number;
+  /** Total slide count (including vertical sub-slides) reported by the preview. */
+  expectedTotalSlides?: number;
+}
+
+export interface TargetSlideResolution {
+  range: SlideRange | null;
+  reason?: string;
+}
+
 /**
- * Split a deck's markdown into per-slide line ranges. Skips the YAML
- * frontmatter block at the very top and ignores `---` lines inside
- * fenced code blocks.
+ * Split a deck's markdown into per-slide line ranges using the shared
+ * line-aware boundary scanner so speaker-notes edits always agree with
+ * `parseDeck`, `slideIndexFromCursor`, and `sourceLineForSlide`.
  */
-export function findSlideRanges(markdown: string): SlideRange[] {
-  // v0.11.14: auto-h1-breaks mode. When the frontmatter flag is
-  // set, top-level `#` headings count as slide separators too —
-  // matches `parseDeck`'s injectH1SlideBreaks behaviour. The first
-  // `#` does NOT open a new slide (it's the start of slide 0);
-  // subsequent ones do. A `# ` immediately after a `---` doesn't
-  // double-bump.
-  const autoH1 = peekFrontmatterFlag(markdown, "slides-ng-auto-h1-breaks") === true;
+export function findSlideRanges(
+  markdown: string,
+  options: { autoH1Breaks?: boolean } = {}
+): SlideRange[] {
+  return scanDeckSlides(markdown, { autoH1Breaks: options.autoH1Breaks }).map(
+    (s) => ({
+      startLine: s.contentStartLine,
+      endLine: s.endLine,
+    })
+  );
+}
 
-  const lines = markdown.split("\n");
-  const ranges: SlideRange[] = [];
-  let inFrontmatter = false;
-  let inCodeFence = false;
-  let currentStart = 0;
-  let seenFirstH1 = false;
-  let prevNonBlankWasSeparator = false;
+/**
+ * Resolve the exact line range for a target slide (and optional vertical
+ * sub-slide). When `expectedHorizontalCount` or `expectedTotalSlides` are
+ * provided and no longer match the file on disk, returns `{ range: null }`
+ * with a human-readable reason so callers can avoid writing into the wrong slide.
+ */
+export function resolveTargetSlideRange(
+  markdown: string,
+  slideIdx: number,
+  options: TargetSlideOptions = {}
+): TargetSlideResolution {
+  const slides = scanDeckSlides(markdown, {
+    autoH1Breaks: options.autoH1Breaks,
+  });
 
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    const trimmed = raw.replace(/\s+$/, "");
-
-    if (i === 0 && trimmed === "---") {
-      inFrontmatter = true;
-      continue;
-    }
-    if (inFrontmatter) {
-      if (trimmed === "---") {
-        inFrontmatter = false;
-        currentStart = i + 1;
-      }
-      continue;
-    }
-
-    if (/^\s*```/.test(raw)) {
-      inCodeFence = !inCodeFence;
-      prevNonBlankWasSeparator = false;
-      continue;
-    }
-    if (inCodeFence) {
-      prevNonBlankWasSeparator = false;
-      continue;
-    }
-
-    if (trimmed === "---") {
-      ranges.push({ startLine: currentStart, endLine: i });
-      currentStart = i + 1;
-      prevNonBlankWasSeparator = true;
-      continue;
-    }
-
-    // Auto-h1-break: `# ` heading starts a new slide (except the
-    // first one + when preceded immediately by `---`).
-    if (autoH1 && /^#\s/.test(trimmed)) {
-      if (!seenFirstH1) {
-        seenFirstH1 = true;
-      } else if (!prevNonBlankWasSeparator) {
-        // Close the previous slide at the line BEFORE this heading.
-        // Walk back past blank lines so the previous slide doesn't
-        // own trailing whitespace.
-        let endLine = i;
-        while (endLine > currentStart && lines[endLine - 1].trim() === "") {
-          endLine--;
-        }
-        ranges.push({ startLine: currentStart, endLine });
-        currentStart = i;
-      }
-    }
-
-    if (trimmed !== "") {
-      prevNonBlankWasSeparator = false;
-    }
-  }
-  if (currentStart < lines.length) {
-    ranges.push({ startLine: currentStart, endLine: lines.length });
+  if (
+    options.expectedHorizontalCount !== undefined &&
+    options.expectedHorizontalCount > 0 &&
+    slides.length !== options.expectedHorizontalCount
+  ) {
+    return {
+      range: null,
+      reason: "the deck on disk has a different number of slides than the preview",
+    };
   }
 
-  return ranges;
+  if (
+    options.expectedTotalSlides !== undefined &&
+    options.expectedTotalSlides > 0
+  ) {
+    const totalSubSlides = slides.reduce((sum, s) => sum + s.verticals.length, 0);
+    if (totalSubSlides !== options.expectedTotalSlides) {
+      return {
+        range: null,
+        reason: "the deck on disk has different sub-slides than the preview",
+      };
+    }
+  }
+
+  if (!Number.isInteger(slideIdx) || slideIdx < 0 || slideIdx >= slides.length) {
+    return {
+      range: null,
+      reason: `slide ${slideIdx + 1} was not found in the file`,
+    };
+  }
+
+  const slide = slides[slideIdx];
+  if (options.verticalIdx !== undefined) {
+    if (
+      !Number.isInteger(options.verticalIdx) ||
+      options.verticalIdx < 0 ||
+      options.verticalIdx >= slide.verticals.length
+    ) {
+      return {
+        range: null,
+        reason: `sub-slide ${slideIdx + 1}.${options.verticalIdx + 1} was not found in the file`,
+      };
+    }
+    const v = slide.verticals[options.verticalIdx];
+    return { range: { startLine: v.startLine, endLine: v.endLine } };
+  }
+
+  return { range: { startLine: slide.contentStartLine, endLine: slide.endLine } };
 }
 
 /**
@@ -175,11 +192,15 @@ export function findNotesLine(lines: string[], range: SlideRange): number {
  * Read the existing notes markdown for a slide (the comment's content,
  * with leading/trailing whitespace trimmed) or `""` if none.
  */
-export function readSlideNotes(markdown: string, slideIdx: number): string {
-  const ranges = findSlideRanges(markdown);
-  if (slideIdx < 0 || slideIdx >= ranges.length) return "";
+export function readSlideNotes(
+  markdown: string,
+  slideIdx: number,
+  options?: SlideNotesOptions
+): string {
+  const { range } = resolveTargetSlideRange(markdown, slideIdx, options);
+  if (!range) return "";
   const lines = markdown.split("\n");
-  const span = findNotesSpan(lines, ranges[slideIdx]);
+  const span = findNotesSpan(lines, range);
   return span ? span.content : "";
 }
 
@@ -197,12 +218,12 @@ export function readSlideNotes(markdown: string, slideIdx: number): string {
 export function replaceSlideNotes(
   markdown: string,
   slideIdx: number,
-  newNotes: string
+  newNotes: string,
+  options?: SlideNotesOptions
 ): string {
-  const ranges = findSlideRanges(markdown);
-  if (slideIdx < 0 || slideIdx >= ranges.length) return markdown;
+  const { range } = resolveTargetSlideRange(markdown, slideIdx, options);
+  if (!range) return markdown;
   const lines = markdown.split("\n");
-  const range = ranges[slideIdx];
   const existing = findNotesSpan(lines, range);
 
   const trimmed = newNotes.replace(/^\s+|\s+$/g, "");
