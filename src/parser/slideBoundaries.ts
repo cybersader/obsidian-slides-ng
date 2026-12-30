@@ -16,10 +16,8 @@
  *          key-value object,
  *        - every top-level key is a lowercase setting identifier
  *          (`/^[a-z][a-zA-Z0-9_-]*$/`), and
- *        - either at least one key is a recognized slide setting
- *          (`slides-ng-*` or standard Slidev/Slides NG per-slide keys), or
- *          every entry has a structured / non-prose value (boolean, number,
- *          array, nested object, or single-token string without spaces).
+ *        - at least one key is a recognized slide setting (`slides-ng-*` or
+ *          a standard Slidev/Slides NG per-slide key).
  *      Anything else appears as a normal slide.
  */
 
@@ -204,17 +202,6 @@ function isKnownSlideSettingKey(key: string): boolean {
   return key.startsWith("slides-ng-") || KNOWN_SLIDE_SETTING_KEYS.has(key);
 }
 
-function isStructuredOrSingleTokenValue(val: unknown): boolean {
-  if (typeof val === "boolean") return true;
-  if (typeof val === "number" && Number.isFinite(val)) return true;
-  if (Array.isArray(val)) return true;
-  if (val !== null && typeof val === "object") return true;
-  if (typeof val === "string") {
-    return val.length > 0 && !/\s/.test(val);
-  }
-  return false;
-}
-
 /**
  * Decide whether the lines between two mid-deck `---` separators represent
  * real per-slide YAML settings rather than normal slide text.
@@ -255,19 +242,10 @@ export function evaluateSlideSettingsBlock(
     }
   }
 
-  // If at least one key is a known Slides NG / Slidev per-slide setting, accept the block.
-  if (entries.some(([key]) => isKnownSlideSettingKey(key))) {
-    return { isSettings: true, data: record };
+  // Unknown keys alone (`status: done`) could be ordinary text, so show them.
+  if (!entries.some(([key]) => isKnownSlideSettingKey(key))) {
+    return { isSettings: false };
   }
-
-  // Unknown custom keys: accept only when every value looks like structured data
-  // or a single token rather than prose ("when in doubt, show the text").
-  for (const [, val] of entries) {
-    if (!isStructuredOrSingleTokenValue(val)) {
-      return { isSettings: false };
-    }
-  }
-
   return { isSettings: true, data: record };
 }
 
