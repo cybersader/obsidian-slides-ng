@@ -29,8 +29,12 @@ export interface SmartWrapResult {
 }
 
 /**
- * Split a selection into { title, sections } where title is the H1
- * content (if any) and sections is the H2-delimited body chunks.
+ * Split a selection into { title, sections, preH2Lead } where title is
+ * the first H1 before any H2 (if any), preH2Lead is any other non-H1
+ * content before the first H2, and sections are the H2-delimited chunks.
+ *
+ * Respects fenced code blocks (backticks and tildes) so `#` / `##`
+ * lines inside code samples are never treated as headings.
  *
  * "Two-deep" — H1 and H2 only. H3+ stays inside the section it sits in.
  */
@@ -39,17 +43,53 @@ export function parseSelection(selection: string): {
   sections: { heading: string; body: string }[];
   preH2Lead: string;
 } {
-  const lines = selection.split("\n");
+  const normalized = selection.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
   let title: string | null = null;
   const sections: { heading: string; body: string }[] = [];
   const preH2Lines: string[] = [];
   let currentHeading: string | null = null;
   let currentBody: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
 
   for (const line of lines) {
-    const h1 = /^# +(.*)$/.exec(line);
-    const h2 = /^## +(.*)$/.exec(line);
-    if (h1 && title === null) {
+    if (fenceChar !== null) {
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      if (currentHeading !== null) {
+        currentBody.push(line);
+      } else {
+        preH2Lines.push(line);
+      }
+      continue;
+    }
+
+    const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (openMatch) {
+      const ch = openMatch[1][0] as "`" | "~";
+      if (ch === "~" || !openMatch[2].includes("`")) {
+        fenceChar = ch;
+        fenceLen = openMatch[1].length;
+        if (currentHeading !== null) {
+          currentBody.push(line);
+        } else {
+          preH2Lines.push(line);
+        }
+        continue;
+      }
+    }
+
+    const h1 = /^# +(\S.*)$/.exec(line);
+    const h2 = /^## +(\S.*)$/.exec(line);
+    if (h1 && title === null && currentHeading === null) {
       title = h1[1].trim();
       continue;
     }
@@ -82,6 +122,51 @@ export function parseSelection(selection: string): {
     sections,
     preH2Lead: preH2Lines.join("\n").trim(),
   };
+}
+
+/**
+ * Collect all lines before the first top-level `## ` heading (outside
+ * fenced code blocks) in their original order so nothing before the
+ * first H2 — neither H1 nor intro paragraphs — is ever dropped or reordered.
+ */
+function extractPreH2Block(selection: string): string {
+  const lines = selection.replace(/\r\n/g, "\n").split("\n");
+  const out: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (fenceChar !== null) {
+      const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      out.push(line);
+      continue;
+    }
+
+    const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (openMatch) {
+      const ch = openMatch[1][0] as "`" | "~";
+      if (ch === "~" || !openMatch[2].includes("`")) {
+        fenceChar = ch;
+        fenceLen = openMatch[1].length;
+        out.push(line);
+        continue;
+      }
+    }
+
+    if (/^## +\S/.test(line)) {
+      break;
+    }
+    out.push(line);
+  }
+  return out.join("\n").trim();
 }
 
 /**
@@ -162,23 +247,29 @@ export function smartWrap(
   selection: string
 ): SmartWrapResult {
   const slotCount = countChildSlots(snippetText);
+  const closedSlots = findChildSlots(snippetText);
   const parsed = parseSelection(selection);
 
-  // Smart path requires: snippet has 2+ slots AND selection has
-  // matching number of H2 sections.
-  if (slotCount >= 2 && parsed.sections.length === slotCount) {
+  // Smart path requires: snippet has 2+ properly closed slots AND
+  // selection has the exact matching number of H2 sections.
+  if (
+    slotCount >= 2 &&
+    closedSlots.length === slotCount &&
+    parsed.sections.length === slotCount
+  ) {
     // Fill slots first (slot positions are line-based — independent
     // of any prelude).
     const filled = fillSlots(snippetText, parsed.sections);
-    // Preserve the H1 (if any) by prepending it ABOVE the snippet.
-    // Cleaner than trying to merge it inside — the H1 typically maps
-    // to the slide\'s overall heading which lives outside any
-    // particular layout block.
-    if (parsed.title) {
-      const prefix = `# ${parsed.title}\n\n`;
+    // Preserve everything before the first H2 (H1 title, intro
+    // paragraphs, or both) in original order above the snippet so
+    // no selected text is ever dropped.
+    const prelude = extractPreH2Block(selection);
+    if (prelude.length > 0) {
+      const prefix = `${prelude}\n\n`;
+      const caret = /^# /.test(prelude) ? 2 : (prefix + filled).length;
       return {
         text: prefix + filled,
-        cursorOffset: 2, // caret right after "# "
+        cursorOffset: caret,
         applied: true,
       };
     }
@@ -186,11 +277,12 @@ export function smartWrap(
   }
 
   // Fallback — basic wrap (selection at cursor marker).
+  const safeOffset = Math.max(0, Math.min(cursorOffset, snippetText.length));
   const fallback =
-    snippetText.slice(0, cursorOffset) + selection + snippetText.slice(cursorOffset);
+    snippetText.slice(0, safeOffset) + selection + snippetText.slice(safeOffset);
   return {
     text: fallback,
-    cursorOffset: cursorOffset + selection.length,
+    cursorOffset: safeOffset + selection.length,
     applied: false,
   };
 }
