@@ -44,12 +44,22 @@ const positional = [];
 const options = {};
 for (const a of args) {
   if (a.startsWith("--")) {
-    const [k, v] = a.slice(2).split("=");
-    if (v === undefined) options[k] = true;
-    else if (v === "true") options[k] = true;
-    else if (v === "false") options[k] = false;
-    else if (/^-?\d+$/.test(v)) options[k] = parseInt(v, 10);
-    else options[k] = v;
+    const eq = a.indexOf("=");
+    const k = eq === -1 ? a.slice(2) : a.slice(2, eq);
+    const v = eq === -1 ? undefined : a.slice(eq + 1);
+    if (k === "slides") {
+      options[k] = v === undefined ? true : v;
+    } else if (v === undefined) {
+      options[k] = true;
+    } else if (v === "true") {
+      options[k] = true;
+    } else if (v === "false") {
+      options[k] = false;
+    } else if (/^-?\d+$/.test(v)) {
+      options[k] = parseInt(v, 10);
+    } else {
+      options[k] = v;
+    }
   } else {
     positional.push(a);
   }
@@ -64,6 +74,8 @@ if (!existsSync(deckPath)) {
 // ---- render via the plugin's pipeline -------------------------------------
 
 const { renderDeckStandalone } = await import("../src/render/renderDeck.ts");
+const { parseDeck } = await import("../src/parser/parseDeck.ts");
+const { parseSlideRange } = await import("../src/parser/slideRange.ts");
 
 const md = readFileSync(deckPath, "utf-8");
 
@@ -72,6 +84,24 @@ const defaults = {
   defaultTheme: options.theme || "black",
   forcePrintMode: true,
 };
+if (options.autoH1Breaks) defaults.autoH1Breaks = true;
+if (options.slides !== undefined) {
+  if (typeof options.slides !== "string") {
+    console.error("Invalid --slides option: provide a slide range such as --slides=1-5,8.");
+    process.exit(1);
+  }
+  const deck = parseDeck(md, deckPath, {
+    autoH1Breaks: Boolean(options.autoH1Breaks),
+  });
+  const parsedRange = parseSlideRange(options.slides, deck.slides.length);
+  if (!parsedRange.ok) {
+    console.error(`Invalid --slides value: ${parsedRange.error}`);
+    process.exit(1);
+  }
+  if (parsedRange.slides) {
+    defaults.selectedSlides = parsedRange.slides;
+  }
+}
 if (options.showNotes) defaults.forceShowNotes = true;
 if (options.pdfStyle === "slides-notes") {
   defaults.forceNotesEmphasis = true;

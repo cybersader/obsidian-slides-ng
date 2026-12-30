@@ -16,6 +16,7 @@ import { buildImageDataUriResolver } from "./export/imageDataUris";
 import { SlidesNGSettingTab } from "./SlidesNGSettingTab";
 import { DEFAULT_SETTINGS, type SlidesNGSettings } from "./settings";
 import { ExportPdfOptionsModal } from "./ExportPdfOptionsModal";
+import { parseDeck } from "./parser/parseDeck";
 import { openSnippetInsertModal } from "./SnippetInsertModal";
 import { DebugLog } from "./utils/debug";
 import {
@@ -255,10 +256,15 @@ export default class SlidesNGPlugin extends Plugin {
       new Notice("Open a Markdown deck before running this command.");
       return;
     }
-    // Show options modal first; user picks notes/aspect/theme; null = cancel.
+    const markdown = await this.app.vault.read(file);
+    const totalSlides = parseDeck(markdown, file.path, {
+      autoH1Breaks: this.settings.autoH1Breaks,
+    }).slides.length;
+    // Show options modal first; user picks slides/notes/aspect/theme; null = cancel.
     new ExportPdfOptionsModal(
       this.app,
       this.settings.defaultTheme,
+      totalSlides,
       (pdfOptions) => {
         if (!pdfOptions) return;
         void this.runPdfExport(file, pdfOptions);
@@ -301,6 +307,7 @@ export default class SlidesNGPlugin extends Plugin {
           defaultTheme: this.settings.defaultTheme,
           defaultTransition: this.settings.defaultTransition,
           scenes: this.settings.scenes,
+          autoH1Breaks: this.settings.autoH1Breaks,
           resolveImage,
         },
         pdfOptions

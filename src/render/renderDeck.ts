@@ -178,6 +178,11 @@ export interface RenderDefaults {
   forceFooterText?: string;
   forceNotesAlign?: "left" | "center" | "right";
   forcePageOrientation?: "portrait" | "landscape";
+  /**
+   * Optional 1-based top-level slide numbers to include in the PDF export.
+   * Omitted or empty means export all slides identically to before.
+   */
+  selectedSlides?: number[];
   /** Max-height for code blocks before they scroll. CSS length. */
   codeBlockMaxHeight?: string;
   /** Whether code blocks scroll overflow when capped. */
@@ -287,8 +292,29 @@ export function renderDeckFromAst(
     defaults.renderObsidianCallouts !== false
   );
   const notesMd = buildNotesMarked();
-  const slides = deck.slides.map((s) => slideToHtml(s, md, notesMd, defaults));
+  const totalDeckSlides = deck.slides.length;
+  const hasSlideSelection =
+    Array.isArray(defaults.selectedSlides) && defaults.selectedSlides.length > 0;
+  const slides = hasSlideSelection
+    ? Array.from(
+        new Set(
+          defaults.selectedSlides!.filter(
+            (n) => Number.isInteger(n) && n >= 1 && n <= totalDeckSlides
+          )
+        )
+      )
+        .sort((a, b) => a - b)
+        .map((slideNum) =>
+          attachOriginalSlideNumber(
+            slideToHtml(deck.slides[slideNum - 1], md, notesMd, defaults),
+            slideNum
+          )
+        )
+    : deck.slides.map((s) => slideToHtml(s, md, notesMd, defaults));
   const defaultLayer: Partial<DeckRenderOptions> = {};
+  if (hasSlideSelection) {
+    defaultLayer.pdfTotalSlides = totalDeckSlides;
+  }
   if (defaults.defaultTheme) defaultLayer.theme = defaults.defaultTheme;
   if (defaults.defaultTransition) defaultLayer.transition = defaults.defaultTransition;
   if (defaults.imageLayoutSplit) defaultLayer.imageLayoutSplit = defaults.imageLayoutSplit;
@@ -440,6 +466,22 @@ function splitVerticalSlides(content: string): string[] {
   // but always keep at least one part.
   const nonEmpty = joined.filter((p) => p.trim().length > 0);
   return nonEmpty.length > 0 ? nonEmpty : [joined[0] ?? ""];
+}
+
+function attachOriginalSlideNumber(
+  slideHtml: SlideHtml,
+  slideNum: number
+): SlideHtml {
+  if (slideHtml.verticals && slideHtml.verticals.length > 0) {
+    return {
+      ...slideHtml,
+      verticals: slideHtml.verticals.map((v) => ({
+        ...v,
+        originalSlideNumber: slideNum,
+      })),
+    };
+  }
+  return { ...slideHtml, originalSlideNumber: slideNum };
 }
 
 function slideToHtml(

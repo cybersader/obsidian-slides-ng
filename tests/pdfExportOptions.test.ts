@@ -1,5 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { renderDeckStandalone } from "../src/render/renderDeck";
+import { parseDeck } from "../src/parser/parseDeck";
+import { parseSlideRange } from "../src/parser/slideRange";
 import { buildPdfUrlSuffix, pathToFileUrl } from "../src/export/exportStandalone";
 
 const SAMPLE = `---
@@ -621,5 +623,149 @@ describe("pathToFileUrl — Windows vs Unix", () => {
     expect(url).toBe(
       "file:///C:/My%20Vault%20%26%20Stuff/.slides-ng-export-12345.html"
     );
+  });
+});
+
+describe("PDF slide-range filtering", () => {
+  const MULTI_SLIDE = `---
+slides-ng-theme: solarized
+slides-ng-transition: zoom
+slides-ng-custom-css: ".custom-marker { color: teal; }"
+---
+
+# Slide One Title
+
+Body of slide one.
+
+---
+
+# Slide Two Title
+
+Body of slide two.
+
+--
+
+## Slide Two Vertical Sub
+
+Vertical sub-slide body.
+
+---
+
+# Slide Three Title
+
+Body of slide three.
+
+---
+
+# Slide Four Title
+
+Body of slide four.
+`;
+
+  test("omitting selectedSlides produces identical output to empty range", () => {
+    const baseline = renderDeckStandalone(MULTI_SLIDE, "deck.md", {
+      forcePrintMode: true,
+      forceSlideNumberStamp: true,
+    });
+    const parsedEmpty = parseSlideRange("   ", 4);
+    expect(parsedEmpty).toEqual({ ok: true, slides: null });
+    const withEmpty = renderDeckStandalone(MULTI_SLIDE, "deck.md", {
+      forcePrintMode: true,
+      forceSlideNumberStamp: true,
+      selectedSlides: parsedEmpty.ok ? (parsedEmpty.slides ?? undefined) : undefined,
+    });
+    expect(withEmpty).toBe(baseline);
+    expect(baseline).not.toContain("data-sng-slide-num");
+  });
+
+  test("skips slide 1 while preserving deck headmatter (theme, transition, customCSS)", () => {
+    const html = renderDeckStandalone(MULTI_SLIDE, "deck.md", {
+      forcePrintMode: true,
+      selectedSlides: [3, 4],
+    });
+    expect(html).not.toContain("Slide One Title");
+    expect(html).not.toContain("Slide Two Title");
+    expect(html).toContain("Slide Three Title");
+    expect(html).toContain("Slide Four Title");
+    // Headmatter from slide 1 survives even though slide 1 was excluded.
+    expect(html).toContain('"transition":"zoom"');
+    expect(html).toContain(".custom-marker { color: teal; }");
+    // Solarized theme CSS marker (solarized background #fdf6e3).
+    expect(html.toLowerCase()).toContain("#fdf6e3");
+  });
+
+  test("includes all vertical sub-slides when a vertical stack is selected", () => {
+    const html = renderDeckStandalone(MULTI_SLIDE, "deck.md", {
+      forcePrintMode: true,
+      forceSlideNumberStamp: true,
+      selectedSlides: [2, 4],
+    });
+    expect(html).not.toContain("Slide One Title");
+    expect(html).toContain("Slide Two Title");
+    expect(html).toContain("Slide Two Vertical Sub");
+    expect(html).not.toContain("Slide Three Title");
+    expect(html).toContain("Slide Four Title");
+    // The stack wrapper and both sub-slides carry original slide number 2; slide 4 carries 4.
+    const num2Matches = html.match(/data-sng-slide-num="2"/g) ?? [];
+    expect(num2Matches.length).toBe(3);
+    expect(html).toContain('data-sng-slide-num="4"');
+    expect(html).toContain("var total = 4;");
+  });
+
+  test("preserves original slide numbers in the stamp across all three PDF layouts", () => {
+    const layouts = [
+      {},
+      { forceNotesEmphasis: true, forceShowNotes: true },
+      { forcePrintDocument: true },
+    ];
+    for (const extra of layouts) {
+      const html = renderDeckStandalone(MULTI_SLIDE, "deck.md", {
+        forcePrintMode: true,
+        forceSlideNumberStamp: true,
+        selectedSlides: [3, 4],
+        ...extra,
+      });
+      expect(html).toContain('data-sng-slide-num="3"');
+      expect(html).toContain('data-sng-slide-num="4"');
+      expect(html).toContain("var total = 4;");
+      expect(html).toContain("getAttribute('data-sng-slide-num')");
+    }
+  });
+
+  test("counts and selects slides identically when autoH1Breaks or slides-ng-auto-h1-breaks is active", () => {
+    const outlineDeck = `---
+slides-ng-auto-h1-breaks: true
+slides-ng-theme: serif
+---
+
+# First Heading
+
+Alpha
+
+# Second Heading
+
+Beta
+
+# Third Heading
+
+Gamma
+`;
+    const parsedDeck = parseDeck(outlineDeck, "outline.md");
+    expect(parsedDeck.slides.length).toBe(3);
+
+    const range = parseSlideRange("2, 3", parsedDeck.slides.length);
+    expect(range).toEqual({ ok: true, slides: [2, 3] });
+
+    const html = renderDeckStandalone(outlineDeck, "outline.md", {
+      forcePrintMode: true,
+      forceSlideNumberStamp: true,
+      selectedSlides: range.ok ? (range.slides ?? undefined) : undefined,
+    });
+    expect(html).not.toContain("First Heading");
+    expect(html).toContain("Second Heading");
+    expect(html).toContain("Third Heading");
+    expect(html).toContain('data-sng-slide-num="2"');
+    expect(html).toContain('data-sng-slide-num="3"');
+    expect(html).toContain("var total = 3;");
   });
 });
