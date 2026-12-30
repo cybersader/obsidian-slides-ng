@@ -82,8 +82,8 @@ describe("v0.8.1 — speaker panel reorder (DnD)", function () {
         handles: document.querySelectorAll(".slides-ng-speaker-panel-handle").length,
       };
     });
-    // 8 panels expected; handles should match the panel count.
-    expect(counts.panels).toBeGreaterThanOrEqual(7);
+    // 7 active panels expected (nextLine was retired in v0.10.3); handles should match.
+    expect(counts.panels).toBe(7);
     expect(counts.handles).toBe(counts.panels);
   });
 
@@ -93,7 +93,6 @@ describe("v0.8.1 — speaker panel reorder (DnD)", function () {
       "notes",
       "scenes",
       "visualNext",
-      "nextLine",
       "timer",
       "controls",
       "status",
@@ -136,6 +135,60 @@ describe("v0.8.1 — speaker panel reorder (DnD)", function () {
     expect(domOrder).toEqual(reversedOrder);
   });
 
+  it("legacy speakerPanelOrder containing retired nextLine still reorders active panels", async () => {
+    const legacyOrder: string[] = [
+      "notes",
+      "picker",
+      "nextLine",
+      "scenes",
+      "visualNext",
+      "timer",
+      "controls",
+      "status",
+    ];
+
+    await browser.executeObsidian(
+      async ({ app }, order: string[]) => {
+        // @ts-expect-error internal plugin access
+        const plugin = app.plugins.plugins["slides-ng"];
+        // @ts-expect-error
+        plugin.settings.speakerPanelOrder = order;
+        // @ts-expect-error
+        await plugin.saveSettings();
+        for (const leaf of app.workspace.getLeavesOfType("slides-ng-speaker")) {
+          leaf.detach();
+        }
+        // @ts-expect-error internal API
+        app.commands.executeCommandById("slides-ng:open-speaker-view");
+      },
+      legacyOrder
+    );
+    await browser.waitUntil(
+      async () =>
+        (await browser.executeObsidian(
+          ({ app }, t: string) => app.workspace.getLeavesOfType(t).length,
+          SPEAKER
+        )) > 0,
+      { timeout: 8000 }
+    );
+    await browser.pause(300);
+
+    const domOrder = await browser.execute(() => {
+      return Array.from(
+        document.querySelectorAll(".slides-ng-speaker [data-speaker-panel]")
+      ).map((el) => (el as HTMLElement).dataset.speakerPanel ?? "");
+    });
+    expect(domOrder).toEqual([
+      "notes",
+      "picker",
+      "scenes",
+      "visualNext",
+      "timer",
+      "controls",
+      "status",
+    ]);
+  });
+
   it("resetting speakerPanelOrder to defaults restores the source order on reopen", async () => {
     await browser.executeObsidian(async ({ app }) => {
       // @ts-expect-error internal
@@ -145,7 +198,6 @@ describe("v0.8.1 — speaker panel reorder (DnD)", function () {
         "status",
         "controls",
         "timer",
-        "nextLine",
         "visualNext",
         "scenes",
         "notes",

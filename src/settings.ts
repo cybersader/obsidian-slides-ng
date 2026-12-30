@@ -349,17 +349,43 @@ export const DEFAULT_SPEAKER_PANEL_VISIBILITY: Record<SpeakerPanelId, boolean> =
   picker: true,
 };
 
-/** Default vertical order of the speaker-view panels. */
+/** Default vertical order of the active speaker-view panels. */
 export const DEFAULT_SPEAKER_PANEL_ORDER: SpeakerPanelId[] = [
   "status",
   "controls",
   "timer",
-  "nextLine",
   "visualNext",
   "scenes",
   "notes",
   "picker",
 ];
+
+/**
+ * Filter a saved `speakerPanelOrder` down to active panels, preserving
+ * the user's relative ordering, de-duping, and appending any newly added
+ * active panels from `DEFAULT_SPEAKER_PANEL_ORDER`. Drops retired panel
+ * IDs such as `"nextLine"` (retired in v0.10.3).
+ */
+export function normalizeSpeakerPanelOrder(
+  order?: readonly string[]
+): SpeakerPanelId[] {
+  const active = new Set<string>(DEFAULT_SPEAKER_PANEL_ORDER);
+  const seen = new Set<SpeakerPanelId>();
+  const result: SpeakerPanelId[] = [];
+  for (const id of order ?? []) {
+    if (active.has(id) && !seen.has(id as SpeakerPanelId)) {
+      seen.add(id as SpeakerPanelId);
+      result.push(id as SpeakerPanelId);
+    }
+  }
+  for (const id of DEFAULT_SPEAKER_PANEL_ORDER) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
 
 export interface SceneDefinition {
   /** Stable identifier — used in postMessage payloads + active-scene tracking. */

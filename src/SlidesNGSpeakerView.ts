@@ -30,7 +30,11 @@ import {
   buildImageDataUriResolver,
   sharedImageDataUriCache,
 } from "./export/imageDataUris";
-import { readSlideNotes, replaceSlideNotes } from "./parser/editSlideNotes";
+import {
+  readSlideNotes,
+  replaceSlideNotes,
+  resolveTargetSlideRange,
+} from "./parser/editSlideNotes";
 import type {
   SlidesNGSettings,
   SceneDefinition,
@@ -38,7 +42,7 @@ import type {
 } from "./settings";
 import {
   DEFAULT_SPEAKER_PANEL_VISIBILITY,
-  DEFAULT_SPEAKER_PANEL_ORDER,
+  normalizeSpeakerPanelOrder,
   PICKER_TILE_PRESETS,
 } from "./settings";
 import { peekFrontmatterRaw } from "./parser/parseDeck";
@@ -55,6 +59,7 @@ export const VIEW_TYPE_SLIDES_NG_SPEAKER = "slides-ng-speaker";
 
 interface PreviewState {
   currentIdx: number;
+  currentVIdx?: number;
   fragmentIdx: number;
   totalSlides: number;
   isBlackout: boolean;
@@ -201,7 +206,10 @@ export class SlidesNGSpeakerView extends ItemView {
     // and other fields. event.source identifies which iframe sent the
     // message.
     const mainIframe = this.findPreviewIframe();
-    if (mainIframe && event.source && event.source !== mainIframe.contentWindow) {
+    // A mini-iframe that is mid-reload posts with a null source, so an
+    // unknown sender must be rejected too, or its position sticks here and
+    // notes are saved to the wrong slide.
+    if (!mainIframe || event.source !== mainIframe.contentWindow) {
       return;
     }
     const prev = this.state;
@@ -688,24 +696,9 @@ export class SlidesNGSpeakerView extends ItemView {
       const id = el.dataset.speakerPanel as SpeakerPanelId | undefined;
       if (id) panels.set(id, el);
     });
-    const configured = this.getSettings?.()?.speakerPanelOrder ?? [];
-    // De-dupe + filter to known panels.
-    const seen = new Set<SpeakerPanelId>();
-    const order: SpeakerPanelId[] = [];
-    for (const id of configured) {
-      if (panels.has(id) && !seen.has(id)) {
-        seen.add(id);
-        order.push(id);
-      }
-    }
-    // Append any default-order panels not in the configured list, in
-    // their default position. Forward-compat for new panels.
-    for (const id of DEFAULT_SPEAKER_PANEL_ORDER) {
-      if (panels.has(id) && !seen.has(id)) {
-        seen.add(id);
-        order.push(id);
-      }
-    }
+    const order = normalizeSpeakerPanelOrder(
+      this.getSettings?.()?.speakerPanelOrder
+    ).filter((id) => panels.has(id));
     for (const id of order) {
       const el = panels.get(id);
       if (el) container.appendChild(el);
@@ -803,10 +796,7 @@ export class SlidesNGSpeakerView extends ItemView {
       this.hideDropIndicator();
       const settings = this.getSettings?.();
       if (!settings) return;
-      const current: SpeakerPanelId[] =
-        settings.speakerPanelOrder && settings.speakerPanelOrder.length > 0
-          ? [...settings.speakerPanelOrder]
-          : [...DEFAULT_SPEAKER_PANEL_ORDER];
+      const current = normalizeSpeakerPanelOrder(settings.speakerPanelOrder);
       const filtered = current.filter((p) => p !== draggedId);
       const targetPos = filtered.indexOf(id);
       if (targetPos === -1) {
@@ -815,10 +805,7 @@ export class SlidesNGSpeakerView extends ItemView {
         const insertAt = dropAbove ? targetPos : targetPos + 1;
         filtered.splice(insertAt, 0, draggedId);
       }
-      for (const known of DEFAULT_SPEAKER_PANEL_ORDER) {
-        if (!filtered.includes(known)) filtered.push(known);
-      }
-      settings.speakerPanelOrder = filtered;
+      settings.speakerPanelOrder = normalizeSpeakerPanelOrder(filtered);
       void this.saveSettings?.();
       this.applyPanelOrder();
     });
@@ -1081,10 +1068,7 @@ export class SlidesNGSpeakerView extends ItemView {
         return;
       }
       const settings = this.getSettings?.();
-      const order: SpeakerPanelId[] =
-        settings?.speakerPanelOrder && settings.speakerPanelOrder.length > 0
-          ? [...settings.speakerPanelOrder]
-          : [...DEFAULT_SPEAKER_PANEL_ORDER];
+      const order = normalizeSpeakerPanelOrder(settings?.speakerPanelOrder);
       const draggedAt = order.indexOf(draggingId);
       const targetAt = order.indexOf(targetId);
       if (draggedAt !== -1 && targetAt !== -1) {
@@ -1319,6 +1303,10 @@ export class SlidesNGSpeakerView extends ItemView {
     if (this.notesEditing || !this.notesEl) return;
     const deckPath = this.findPreviewDeckPath();
     const currentIdx = this.state?.currentIdx;
+    const currentVIdx =
+      typeof this.state?.currentVIdx === "number" ? this.state.currentVIdx : 0;
+    const expectedHorizontalCount = this.state?.slides?.length;
+    const expectedTotalSlides = this.state?.totalSlides;
     if (!deckPath || typeof currentIdx !== "number") {
       new Notice("Open a deck first.");
       return;
@@ -1329,7 +1317,22 @@ export class SlidesNGSpeakerView extends ItemView {
       return;
     }
     const markdown = await this.app.vault.read(file);
-    const currentNotes = readSlideNotes(markdown, currentIdx);
+    const noteOpts = {
+      autoH1Breaks: this.getSettings?.()?.autoH1Breaks,
+      verticalIdx: currentVIdx,
+    };
+    const initialTarget = resolveTargetSlideRange(markdown, currentIdx, {
+      ...noteOpts,
+      expectedHorizontalCount,
+      expectedTotalSlides,
+    });
+    if (!initialTarget.range) {
+      new Notice(
+        "Could not locate this slide in the file. Reload the preview and try again."
+      );
+      return;
+    }
+    const currentNotes = readSlideNotes(markdown, currentIdx, noteOpts);
 
     this.notesEditing = true;
     this.notesEl.empty();
@@ -1364,7 +1367,22 @@ export class SlidesNGSpeakerView extends ItemView {
         // since we entered edit mode — e.g. another save from the
         // editor). Then write back the updated slice.
         const fresh = await this.app.vault.read(file);
-        const updated = replaceSlideNotes(fresh, currentIdx, newValue);
+        const saveOpts = {
+          autoH1Breaks: this.getSettings?.()?.autoH1Breaks,
+          verticalIdx: currentVIdx,
+        };
+        const target = resolveTargetSlideRange(fresh, currentIdx, {
+          ...saveOpts,
+          expectedHorizontalCount,
+          expectedTotalSlides,
+        });
+        if (!target.range) {
+          new Notice(
+            "Could not locate this slide in the file. Nothing was saved."
+          );
+          return;
+        }
+        const updated = replaceSlideNotes(fresh, currentIdx, newValue, saveOpts);
         await this.app.vault.modify(file, updated);
       } catch (err) {
         new Notice(

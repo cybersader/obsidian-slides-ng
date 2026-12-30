@@ -1,5 +1,6 @@
 import { Marked, type Tokens } from "marked";
 import { parseDeck, type Deck, type Slide } from "../parser/parseDeck";
+import { splitVerticalSlidesContent } from "../parser/slideBoundaries";
 import {
   buildIframeHtml,
   type DeckRenderOptions,
@@ -8,6 +9,7 @@ import {
 export type { DeckRenderOptions } from "./revealTemplate";
 import { highlight } from "./shiki";
 import { applyStepTransforms } from "./stepTransforms";
+import { findNotesSpan } from "../parser/editSlideNotes";
 import { parseLineStep } from "../parser/lineStep";
 import { renderLineStep } from "./lineStepRenderer";
 import { parseMagicMoveKey } from "../parser/magicMoveKey";
@@ -21,6 +23,7 @@ import {
 } from "../parser/obsidianEmbeds";
 import { splitSlots, hasSlots } from "./slots";
 import { applyLayout } from "./layouts";
+import { acceptedSlotsFor } from "./layoutSchemas";
 import {
   extractSlideAttrs,
   renderAttrs,
@@ -444,22 +447,7 @@ function resolveBackgroundAttrs(
  * no vertical separators — the overwhelmingly common case.
  */
 function splitVerticalSlides(content: string): string[] {
-  const lines = content.split("\n");
-  const parts: string[][] = [[]];
-  let inFenced = false;
-  for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) inFenced = !inFenced;
-    if (!inFenced && /^\s*--\s*$/.test(line)) {
-      parts.push([]);
-    } else {
-      parts[parts.length - 1].push(line);
-    }
-  }
-  const joined = parts.map((p) => p.join("\n"));
-  // Drop empty leading/trailing parts (e.g. a stray `--` at the end),
-  // but always keep at least one part.
-  const nonEmpty = joined.filter((p) => p.trim().length > 0);
-  return nonEmpty.length > 0 ? nonEmpty : [joined[0] ?? ""];
+  return splitVerticalSlidesContent(content);
 }
 
 function attachOriginalSlideNumber(
@@ -476,6 +464,17 @@ function attachOriginalSlideNumber(
     };
   }
   return { ...slideHtml, originalSlideNumber: slideNum };
+}
+
+/** The note comment that ends a sub-slide, as written in the file. */
+function trailingNote(part: string): string | undefined {
+  const lines = part.split("\n");
+  const span = findNotesSpan(lines, { startLine: 0, endLine: lines.length });
+  if (!span || span.startCol === undefined || span.endCol === undefined) return undefined;
+  const raw = lines.slice(span.startLine, span.endLine + 1);
+  raw[raw.length - 1] = raw[raw.length - 1].slice(0, span.endCol);
+  raw[0] = raw[0].slice(span.startCol);
+  return raw.join("\n").replace(/^<!--|-->$/g, "").trim();
 }
 
 function slideToHtml(
@@ -496,15 +495,16 @@ function slideToHtml(
   // Frontmatter (layout) applies to every part. The `image:` slot
   // attaches to the FIRST sub-slide (it describes the slide's entry).
   // The slide-level speaker note (a TRAILING `<!-- … -->` comment,
-  // which Slidev strips into `slide.note`) was authored after the
-  // last `--`, so it attaches to the LAST sub-slide. Per-part
+  // stripped into `slide.note`) was authored after the last `--`, so it
+  // attaches to the LAST sub-slide. Earlier sub-slides use their own
+  // trailing comment. Per-part
   // `<!-- slide notes="…" -->` annotations still attach to their own
   // sub-slide independently.
   const last = parts.length - 1;
   const verticals = parts.map((part, i) =>
     renderSlidePart(part, slide, md, notesMd, defaults, {
       includeImage: i === 0,
-      note: i === last ? slide.note : undefined,
+      note: i === last ? slide.note : trailingNote(part),
     })
   );
   return { body: "", verticals };
@@ -554,9 +554,12 @@ function renderSlidePart(
   // 2. Every slide flows through a layout, even `default`, so the iframe
   //    CSS can target `.slides-ng-layout` uniformly. Slot splitting only
   //    matters when the content actually uses `::name::` markers — for
-  //    the common case, there's exactly one slot (`default`).
+  //    the common case, there's exactly one slot (`default`). Only slots
+  //    consumed by the active layout split content; unused or misspelled
+  //    markers keep their text in source order.
+  const allowedSlots = new Set(acceptedSlotsFor(layoutName));
   const slotMarkdown = hasSlots(cleanedContent)
-    ? splitSlots(cleanedContent)
+    ? splitSlots(cleanedContent, allowedSlots)
     : { default: cleanedContent };
 
   const slotHtml: Record<string, string> = {};
@@ -568,17 +571,22 @@ function renderSlidePart(
 
   // 4. Image-layout support: when `slides-ng-image:` (or the legacy
   //    `image:` for back-compat) is set in the slide frontmatter,
-  //    inject a synthesized `image` slot. The image-* layouts read
-  //    this slot; non-image layouts ignore it.
+  //    inject a synthesized `image` slot for image-* layouts. Non-image
+  //    layouts ignore frontmatter `image:`.
+  const isImageLayout =
+    layoutName === "image" ||
+    layoutName === "image-left" ||
+    layoutName === "image-right";
   const fmImage = readStringFrontmatter(
     slide.frontmatter,
     "slides-ng-image",
     "image"
   );
-  if (opts.includeImage && fmImage && fmImage.length > 0) {
+  if (isImageLayout && opts.includeImage && fmImage && fmImage.length > 0) {
     const resolved = defaults.resolveImage ? defaults.resolveImage(fmImage) : null;
     const src = resolved ?? fmImage;
-    slotHtml.image = `<img class="slides-ng-image" src="${escapeAttrValue(src)}" alt="">`;
+    const imgTag = `<img class="slides-ng-image" src="${escapeAttrValue(src)}" alt="">`;
+    slotHtml.image = slotHtml.image ? `${imgTag}\n${slotHtml.image}` : imgTag;
   }
 
   const body = applyLayout(layoutName, slotHtml);

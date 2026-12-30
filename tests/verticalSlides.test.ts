@@ -1,3 +1,4 @@
+import { readSlideNotes, replaceSlideNotes } from "../src/parser/editSlideNotes";
 /**
  * v0.13.5: reveal.js vertical sub-slides via `--` separators.
  * Authoring: `---` splits horizontal slides; `--` (a line that is
@@ -88,4 +89,14 @@ describe("vertical sub-slides (--)", () => {
     expect(secondIdx).toBeGreaterThan(firstIdx);
     expect(noteIdx).toBeGreaterThan(secondIdx);
   });
+});
+
+test("a note saved on an earlier sub-slide shows in that sub-slide's speaker notes", () => {
+  const deck = "# Top\n\n--\n\n# Bottom\n\n<!-- bottom note -->\n";
+  const saved = replaceSlideNotes(deck, 0, "top note\n---\nmore", { verticalIdx: 0 });
+  expect(readSlideNotes(saved, 0, { verticalIdx: 0 })).toBe("top note\n---\nmore");
+  expect(readSlideNotes(saved, 0, { verticalIdx: 1 })).toBe("bottom note");
+  const html = renderDeck(saved);
+  const top = html.slice(html.indexOf("Top</h1>"), html.indexOf("Bottom</h1>"));
+  expect(top).toMatch(/<aside class="notes">[\s\S]*top note[\s\S]*---[\s\S]*more[\s\S]*<\/aside>/);
 });

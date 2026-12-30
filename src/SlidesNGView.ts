@@ -209,11 +209,8 @@ export class SlidesNGView extends ItemView {
         case "slides-ng-state": {
           // Ignore state messages posted by other iframes (such as the
           // speaker view's up-next or thumbnail-picker iframes).
-          if (
-            this.iframeEl &&
-            event.source &&
-            event.source !== this.iframeEl.contentWindow
-          ) {
+          // One that is mid-reload posts with a null source.
+          if (!this.iframeEl || event.source !== this.iframeEl.contentWindow) {
             break;
           }
           if (typeof data.currentIdx !== "number") break;
