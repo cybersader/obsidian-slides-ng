@@ -344,3 +344,32 @@ describe("slides-ng speaker view drives the preview", function () {
     await browser.saveScreenshot(`${SCREENSHOT_DIR}/speaker-view-side-by-side.png`);
   });
 });
+
+describe("speaker view opened straight after the preview", function () {
+  // The up-next iframe used to leak its own position into the speaker view
+  // while it reloaded, so notes were saved to the wrong slide.
+  it("keeps showing the preview's slide on repeated openings", async () => {
+    for (let i = 0; i < 6; i++) {
+      await browser.executeObsidian(({ app }) => {
+        for (const t of ["slides-ng-speaker", "slides-ng-preview"]) {
+          for (const leaf of app.workspace.getLeavesOfType(t)) leaf.detach();
+        }
+        // @ts-expect-error — internal API
+        app.commands.executeCommandById("slides-ng:open-preview");
+      });
+      await switchToSlideFrame();
+      try {
+        await waitForSlides(2, 8000);
+      } finally {
+        await switchToTop();
+      }
+      await browser.executeObsidian(({ app }) => {
+        // @ts-expect-error — internal API
+        app.commands.executeCommandById("slides-ng:open-speaker-view");
+      });
+      // Long enough for the up-next iframe to load and move to its slide.
+      await browser.pause(900);
+      expect(await readSpeakerPosition()).toMatch(/^Slide 1 of \d+$/);
+    }
+  });
+});

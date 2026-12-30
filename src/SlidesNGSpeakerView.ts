@@ -206,7 +206,10 @@ export class SlidesNGSpeakerView extends ItemView {
     // and other fields. event.source identifies which iframe sent the
     // message.
     const mainIframe = this.findPreviewIframe();
-    if (mainIframe && event.source && event.source !== mainIframe.contentWindow) {
+    // A mini-iframe that is mid-reload posts with a null source, so an
+    // unknown sender must be rejected too, or its position sticks here and
+    // notes are saved to the wrong slide.
+    if (!mainIframe || event.source !== mainIframe.contentWindow) {
       return;
     }
     const prev = this.state;
