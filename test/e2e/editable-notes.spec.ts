@@ -365,6 +365,10 @@ describe("no-vanishing-slides and per-slide settings note targeting", function (
       { timeout: 8000, timeoutMsg: "speaker view never reported Slide 1 of 3" }
     );
 
+    // A just-opened preview first settles on the caret's slide, which would
+    // undo an immediate click.
+    await browser.pause(1700);
+
     // Advance to Slide 2 of 3 (index 1, which has per-slide `layout: center` settings).
     await browser.execute(() => {
       const btns = Array.from(
