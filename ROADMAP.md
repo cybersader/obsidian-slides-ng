@@ -8,7 +8,7 @@ move between sections as work happens. Released versions live in
 
 ### 1.0.0 (tentative) — reverse-follow + presenter overlays + slide-range PDF
 
-- **Reverse follow** — preview → editor cursor. Fires only on horizontal `slidechanged`, never on fragment events (where Slides-Extended jittered)
+- **Reverse follow** — shipped in 0.13.6: the editor caret follows the slide shown in the preview, including vertical sub-slides. Steps within a slide no longer move the caret (fixed after 0.13.36, not yet released).
 - **Presenter overlay tools** — drawing layer, laser pointer, color swatches (Slides-Extended parity)
 - **PDF slide-range** — built, not yet released: the PDF export dialog has a "Slides to export" field that takes input such as `1-5,8`
 
@@ -96,7 +96,6 @@ ballpark.
 |---|---|---|
 | **Browser speaker popup: navigation grid like in-Obsidian** (NEW v0.11.65 user request) — add the slide-thumbnail grid (auto-fitting picker, same as Obsidian's Slides panel) to the browser speaker popup. So the speaker can click directly on any slide. Currently only Prev/Next/First/Last + arrow keys. Right after PDF export polish lands. | High | 4-6 hr |
 | **Browser speaker popup: timer modes matching in-Obsidian** (NEW v0.11.65 user request) — port the elapsed/countdown timer modes + loop option from the in-Obsidian speaker view to the browser popup. Currently just a basic elapsed counter with Start/Pause/Reset. Same UX as Obsidian for consistency. Pair with the nav grid work. | High | 2-3 hr |
-| Reverse follow: preview → editor cursor (only on horizontal `slidechanged`, never on fragment events — that's where Slides-Extended jittered) | High | 1-2 hr |
 | **Multi-next-slide preview** (NEW, v0.10.2 user request) — render the next N slides (e.g. 3) as a row of small thumbnails with corner numbers, instead of a single visual-next iframe. Lets the presenter see what's coming further out. | Medium | 3-4 hr — extend visualNext panel to N mini-iframes or a single iframe driven to multiple positions via screenshot/clone tricks |
 | **Free-grid panel layout** (NEW, v0.10.2 user request) — beyond the current vertical-with-DnD-and-2-col-flow, let the user drop panels into ARBITRARY positions on a 2D grid (size + position both editable). Closer to OBS-style panel docking. | Medium-High | 8-12 hr — big departure from the current 1D list ordering; needs grid-position state per panel, a different drop-zone interaction model, and resize handles. Wait for current modular approach to be exhausted before committing. |
 | Pre-rendered slide thumbnails in speaker picker | Medium | 3-4 hr — Grid overview (fixed in 0.7) covers most of this for free |
