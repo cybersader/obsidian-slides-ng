@@ -436,11 +436,10 @@ describe("safe note edits — data-loss regressions", () => {
     expect(readSlideNotes(unclosedFence, 0)).toBe("");
   });
 
-  test("existing <!-- slide into the demo slowly --> matches current renderer reclassification", () => {
+  test("a note that starts with the word slide is a note in the editor and on the slide", () => {
     const md = "# Demo\n\nBody\n\n<!-- slide into the demo slowly -->";
-    // Today parseDeck reclassifies lowercase `slide ...` as an annotation (note === undefined).
-    expect(parseDeck(md).slides[0].note).toBeUndefined();
-    expect(readSlideNotes(md, 0)).toBe("");
+    expect(parseDeck(md).slides[0].note).toBe("slide into the demo slowly");
+    expect(readSlideNotes(md, 0)).toBe("slide into the demo slowly");
 
     // Saving a new note starting with lowercase `slide ` round-trips safely without leaking to <section>.
     const base = "# Demo\n\nBody";

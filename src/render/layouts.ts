@@ -36,8 +36,49 @@ export function applyLayout(name: string, slots: RenderedSlots): string {
   if (schema) {
     validateSlots(name, schema.required, slots);
   }
-  const fn: LayoutFn = isKnownLayout(name) ? LAYOUTS[name] : LAYOUTS.default;
-  return wrap(name, fn(slots));
+  const inner = isKnownLayout(name)
+    ? LAYOUTS[name](slots)
+    : renderAllSlots(slots);
+  return wrap(name, inner);
+}
+
+function hasContent(value: string | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function joinParts(...parts: Array<string | undefined>): string {
+  const nonEmpty = parts.filter(hasContent);
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) return nonEmpty[0];
+  return nonEmpty.join("\n");
+}
+
+/** Collect any non-empty slot values not already rendered by a layout. */
+function collectExtraSlots(
+  slots: RenderedSlots,
+  consumed: ReadonlySet<string>
+): string {
+  const extras: string[] = [];
+  for (const [key, val] of Object.entries(slots)) {
+    if (consumed.has(key)) continue;
+    if (hasContent(val)) extras.push(val);
+  }
+  return extras.join("\n");
+}
+
+/** Fallback for unknown layout names: emit default first, then every other non-empty slot in order. */
+function renderAllSlots(slots: RenderedSlots): string {
+  const extra = collectExtraSlots(slots, DEFAULT_ONLY);
+  return extra ? joinParts(slots.default, extra) : (slots.default ?? "");
+}
+
+const DEFAULT_ONLY = new Set(["default"]);
+const TWO_COLS_CONSUMED = new Set(["default", "left", "right"]);
+const IMAGE_CONSUMED = new Set(["default", "image"]);
+
+function singleSlotContent(slots: RenderedSlots): string {
+  const extra = collectExtraSlots(slots, DEFAULT_ONLY);
+  return extra ? joinParts(slots.default, extra) : (slots.default ?? "");
 }
 
 function validateSlots(
@@ -46,8 +87,12 @@ function validateSlots(
   slots: RenderedSlots
 ): void {
   const missing = required.filter((slot) => {
-    const value = slots[slot];
-    return value === undefined || value === null || value.trim().length === 0;
+    // Slidev-style `two-cols`: content in `default` fills the left column
+    // when `::left::` is omitted.
+    if (layoutName === "two-cols" && slot === "left" && hasContent(slots.default)) {
+      return false;
+    }
+    return !hasContent(slots[slot]);
   });
   if (missing.length > 0) {
     console.warn(
@@ -58,8 +103,16 @@ function validateSlots(
   }
 }
 
+function escapeLayoutAttr(name: string): string {
+  return name
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 function wrap(name: string, inner: string): string {
-  return `<div class="slides-ng-layout" data-layout="${name}">${inner}</div>`;
+  return `<div class="slides-ng-layout" data-layout="${escapeLayoutAttr(name)}">${inner}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -68,58 +121,97 @@ function wrap(name: string, inner: string): string {
 // ---------------------------------------------------------------------------
 
 const LAYOUTS: Record<LayoutName, LayoutFn> = {
-  default: (s) => s.default ?? "",
+  default: (s) => singleSlotContent(s),
 
   center: (s) =>
-    `<div class="slides-ng-center">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-center">${singleSlotContent(s)}</div>`,
 
   cover: (s) =>
-    `<div class="slides-ng-cover">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-cover">${singleSlotContent(s)}</div>`,
 
-  "two-cols": (s) =>
-    `<div class="slides-ng-cols-2">` +
-    `<div class="slides-ng-col slides-ng-col-left">${s.left ?? ""}</div>` +
-    `<div class="slides-ng-col slides-ng-col-right">${s.right ?? ""}</div>` +
-    `</div>`,
+  "two-cols": (s) => {
+    const extra = collectExtraSlots(s, TWO_COLS_CONSUMED);
+    const rightContent = extra ? joinParts(s.right, extra) : (s.right ?? "");
+    const hasDefault = hasContent(s.default);
+    const hasLeft = hasContent(s.left);
+    if (hasDefault && hasLeft) {
+      return (
+        `<div class="slides-ng-cols-2-header">` +
+        `<div class="slides-ng-header">${s.default}</div>` +
+        `<div class="slides-ng-cols-2">` +
+        `<div class="slides-ng-col slides-ng-col-left">${s.left}</div>` +
+        `<div class="slides-ng-col slides-ng-col-right">${rightContent}</div>` +
+        `</div>` +
+        `</div>`
+      );
+    }
+    const leftContent = hasLeft ? s.left! : (s.default ?? "");
+    return (
+      `<div class="slides-ng-cols-2">` +
+      `<div class="slides-ng-col slides-ng-col-left">${leftContent}</div>` +
+      `<div class="slides-ng-col slides-ng-col-right">${rightContent}</div>` +
+      `</div>`
+    );
+  },
 
-  "two-cols-header": (s) =>
-    `<div class="slides-ng-cols-2-header">` +
-    `<div class="slides-ng-header">${s.default ?? ""}</div>` +
-    `<div class="slides-ng-cols-wrap">` +
-    `<div class="slides-ng-col slides-ng-col-left">${s.left ?? ""}</div>` +
-    `<div class="slides-ng-col slides-ng-col-right">${s.right ?? ""}</div>` +
-    `</div>` +
-    `</div>`,
+  "two-cols-header": (s) => {
+    const extra = collectExtraSlots(s, TWO_COLS_CONSUMED);
+    const rightContent = extra ? joinParts(s.right, extra) : (s.right ?? "");
+    return (
+      `<div class="slides-ng-cols-2-header">` +
+      `<div class="slides-ng-header">${s.default ?? ""}</div>` +
+      `<div class="slides-ng-cols-wrap">` +
+      `<div class="slides-ng-col slides-ng-col-left">${s.left ?? ""}</div>` +
+      `<div class="slides-ng-col slides-ng-col-right">${rightContent}</div>` +
+      `</div>` +
+      `</div>`
+    );
+  },
 
   quote: (s) =>
-    `<div class="slides-ng-quote">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-quote">${singleSlotContent(s)}</div>`,
 
   statement: (s) =>
-    `<div class="slides-ng-statement">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-statement">${singleSlotContent(s)}</div>`,
 
   section: (s) =>
-    `<div class="slides-ng-section">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-section">${singleSlotContent(s)}</div>`,
 
   end: (s) =>
-    `<div class="slides-ng-end">${s.default ?? ""}</div>`,
+    `<div class="slides-ng-end">${singleSlotContent(s)}</div>`,
 
-  "image-left": (s) =>
-    `<div class="slides-ng-image-left">` +
-    `<div class="slides-ng-image-side">${s.image ?? ""}</div>` +
-    `<div class="slides-ng-image-content">${s.default ?? ""}</div>` +
-    `</div>`,
+  "image-left": (s) => {
+    const extra = collectExtraSlots(s, IMAGE_CONSUMED);
+    const content = extra ? joinParts(s.default, extra) : (s.default ?? "");
+    return (
+      `<div class="slides-ng-image-left">` +
+      `<div class="slides-ng-image-side">${s.image ?? ""}</div>` +
+      `<div class="slides-ng-image-content">${content}</div>` +
+      `</div>`
+    );
+  },
 
-  "image-right": (s) =>
-    `<div class="slides-ng-image-right">` +
-    `<div class="slides-ng-image-content">${s.default ?? ""}</div>` +
-    `<div class="slides-ng-image-side">${s.image ?? ""}</div>` +
-    `</div>`,
+  "image-right": (s) => {
+    const extra = collectExtraSlots(s, IMAGE_CONSUMED);
+    const content = extra ? joinParts(s.default, extra) : (s.default ?? "");
+    return (
+      `<div class="slides-ng-image-right">` +
+      `<div class="slides-ng-image-content">${content}</div>` +
+      `<div class="slides-ng-image-side">${s.image ?? ""}</div>` +
+      `</div>`
+    );
+  },
 
-  image: (s) =>
-    `<div class="slides-ng-image-full">` +
-    `<div class="slides-ng-image-bg">${s.image ?? ""}</div>` +
-    `<div class="slides-ng-image-overlay">${s.default ?? ""}</div>` +
-    `</div>`,
+  image: (s) => {
+    const extra = collectExtraSlots(s, IMAGE_CONSUMED);
+    const content = extra ? joinParts(s.default, extra) : (s.default ?? "");
+    return (
+      `<div class="slides-ng-image-full">` +
+      `<div class="slides-ng-image-bg">${s.image ?? ""}</div>` +
+      `<div class="slides-ng-image-overlay">${content}</div>` +
+      `</div>`
+    );
+  },
 };
 
 /** Test-only: expose the dispatch keys for the consistency check. */

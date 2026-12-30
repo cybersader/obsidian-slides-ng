@@ -42,7 +42,7 @@ export const LAYOUT_SCHEMAS = {
     description: "Title-slide style, larger type",
   },
   "two-cols": {
-    slots: ["left", "right"],
+    slots: ["default", "left", "right"],
     required: ["left", "right"],
     description: "Left and right columns",
   },
@@ -102,6 +102,16 @@ export function isKnownLayout(name: string): name is LayoutName {
 /** Schema lookup; returns null for unknown layout names. */
 export function schemaFor(name: string): LayoutSchema | null {
   return isKnownLayout(name) ? LAYOUT_SCHEMAS[name] : null;
+}
+
+/**
+ * Slot names accepted by `name` during markdown slot splitting.
+ * Unknown layout names fall back to `["default"]` so all slide text
+ * stays in source order instead of being routed into unrendered slots.
+ */
+export function acceptedSlotsFor(name: string): readonly string[] {
+  const schema = schemaFor(name);
+  return schema ? schema.slots : ["default"];
 }
 
 /**

@@ -1,3 +1,4 @@
+import { parseAnnotationComment } from "./annotations";
 import {
   advanceHtmlComment,
   findTopFrontmatterEnd,
@@ -33,15 +34,6 @@ export interface Deck {
   slides: Slide[];
   errors: { row: number; message: string }[];
 }
-
-/**
- * Trailing HTML comments at the end of a slide are extracted into `note`,
- * with the `<!-- -->` delimiters stripped. That means `<!-- element class="x" -->`
- * or `<!-- slide: ... -->` trailing a paragraph gets misclassified as a speaker
- * note. This regex recognises the misclassification so we can re-inject those
- * markers back into the slide's content and let the annotation pipeline handle them.
- */
-const RECLASSIFY_NOTE_RE = /^\s*(slide|element):?\s+([\s\S]*?)\s*$/;
 
 /**
  * v0.11.5: cheap regex peek into the top-of-file frontmatter to find
@@ -98,14 +90,14 @@ function reclassifyNote(
   if (!rawNote) {
     return { content: rawContent, note: undefined };
   }
-  const m = RECLASSIFY_NOTE_RE.exec(rawNote);
-  if (!m) {
+  const parsed = parseAnnotationComment(rawNote);
+  if (!parsed) {
     return { content: rawContent, note: rawNote };
   }
   // Re-inject as a proper HTML comment at the end of content so the
   // annotation parser (extractSlideAttrs / applyElementAnnotations)
   // picks it up. The kind is preserved (`slide` or `element`).
-  const reInjected = `\n\n<!-- ${m[1]} ${m[2]} -->`;
+  const reInjected = `\n\n<!-- ${parsed.kind} ${parsed.rawAttrs} -->`;
   return { content: rawContent + reInjected, note: undefined };
 }
 

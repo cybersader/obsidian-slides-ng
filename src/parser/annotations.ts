@@ -29,17 +29,170 @@
 
 export type AttrMap = Record<string, string>;
 
+export type AnnotationKind = "slide" | "element";
+
+export interface ParsedAnnotationComment {
+  kind: AnnotationKind;
+  /** Trimmed attribute text after `slide` / `element` (and optional `:`). */
+  rawAttrs: string;
+  attrs: AttrMap;
+}
+
 /*
  * v0.11.47: accept BOTH `<!-- slide attr="..." -->` (canonical, space)
  * AND `<!-- slide: attr="..." -->` (Slides-Extended-style, colon).
  * Many existing decks use the colon form because it reads more like a
- * label. The optional `:?` after the kind keyword + greedy whitespace
- * means we still require at least one space before the attributes,
- * but we tolerate the leading colon.
+ * label. The optional `:?` after the kind keyword + whitespace means we
+ * require at least one space before the attributes, and strict attribute
+ * validation ensures ordinary speaker notes that happen to start with
+ * lowercase `slide` or `element` are never mistaken for annotations.
  */
-const SLIDE_ANNOTATION_RE = /<!--\s*slide:?\s+([^-][\s\S]*?)\s*-->/g;
+const ANNOTATION_HEAD_RE = /^\s*(slide|element):?\s+([\s\S]*?)\s*$/;
 const ELEMENT_ANNOTATION_TEST_RE = /<!--\s*element:?\s+([^-][\s\S]*?)\s*-->/;
-const ELEMENT_ANNOTATION_EXACT_RE = /^<!--\s*element:?\s+([^-][\s\S]*?)\s*-->$/;
+const ATTR_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]*(?::[a-zA-Z0-9_.-]+)?$/;
+const DATA_ATTR_RE = /^data-[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_RE = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+
+/** Bare boolean attributes valid on `<section>` (`<!-- slide ... -->`). */
+const SLIDE_BOOLEAN_ATTRS = new Set(["hidden", "inert"]);
+
+/** Standard HTML boolean attributes valid on element annotations. */
+const ELEMENT_BOOLEAN_ATTRS = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "defer",
+  "disabled",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
+/**
+ * Strictly parse an HTML attribute list (such as the body of a
+ * `<!-- slide ... -->` or `<!-- element ... -->` comment).
+ *
+ * Returns `null` if the string is empty or contains any token that is
+ * not a valid `key="val"` / `key='val'` / `key=bare` assignment, a
+ * bare `data-*` attribute, or a recognised boolean HTML attribute for
+ * `kind`. This prevents prose speaker notes like
+ * `slide into the demo slowly` from being treated as annotations.
+ */
+function parseStrictAttrList(
+  body: string,
+  kind: AnnotationKind
+): AttrMap | null {
+  const len = body.length;
+  if (len === 0) return null;
+
+  const booleanSet =
+    kind === "slide" ? SLIDE_BOOLEAN_ATTRS : ELEMENT_BOOLEAN_ATTRS;
+  const attrs: AttrMap = {};
+  let count = 0;
+  let pos = 0;
+
+  while (pos < len) {
+    while (pos < len && isHtmlSpace(body.charCodeAt(pos))) pos++;
+    if (pos >= len) break;
+
+    const nameStart = pos;
+    while (
+      pos < len &&
+      !isHtmlSpace(body.charCodeAt(pos)) &&
+      body.charCodeAt(pos) !== 61 /* = */
+    ) {
+      pos++;
+    }
+    const name = body.slice(nameStart, pos);
+    if (!ATTR_NAME_RE.test(name)) return null;
+
+    const afterName = pos;
+    while (pos < len && isHtmlSpace(body.charCodeAt(pos))) pos++;
+
+    if (pos < len && body.charCodeAt(pos) === 61 /* = */) {
+      pos++;
+      while (pos < len && isHtmlSpace(body.charCodeAt(pos))) pos++;
+      if (pos >= len) return null;
+
+      const q = body.charCodeAt(pos);
+      if (q === 34 /* " */ || q === 39 /* ' */) {
+        const close = body.indexOf(q === 34 ? '"' : "'", pos + 1);
+        if (close === -1) return null;
+        const val = body.slice(pos + 1, close);
+        pos = close + 1;
+        // Closing quote must end the string or be followed by whitespace.
+        if (pos < len && !isHtmlSpace(body.charCodeAt(pos))) return null;
+        attrs[name] = val;
+        count++;
+      } else {
+        const valStart = pos;
+        while (pos < len && !isHtmlSpace(body.charCodeAt(pos))) {
+          pos++;
+        }
+        const val = body.slice(valStart, pos);
+        if (val.length === 0 || /["'=<>`]/.test(val)) return null;
+        attrs[name] = val;
+        count++;
+      }
+    } else {
+      pos = afterName;
+      const lower = name.toLowerCase();
+      if (!DATA_ATTR_RE.test(name) && !booleanSet.has(lower)) {
+        return null;
+      }
+      attrs[name] = "";
+      count++;
+    }
+  }
+
+  return count > 0 ? attrs : null;
+}
+
+/**
+ * Parse the inner text of an HTML comment (without `<!--` and `-->`) as a
+ * Slides NG `slide` or `element` annotation.
+ *
+ * Returns `{ kind, rawAttrs, attrs }` only when the comment begins with
+ * lowercase `slide` or `element` (with optional `:`), followed by
+ * whitespace, and the entire remainder parses strictly as HTML
+ * attributes. Ordinary speaker notes (e.g. `"slide into the demo slowly"`)
+ * return `null`.
+ */
+export function parseAnnotationComment(
+  inner: string
+): ParsedAnnotationComment | null {
+  const m = ANNOTATION_HEAD_RE.exec(inner);
+  if (!m) return null;
+  const kind = m[1] as AnnotationKind;
+  const rawAttrs = m[2];
+  const attrs = parseStrictAttrList(rawAttrs, kind);
+  if (!attrs) return null;
+  return { kind, rawAttrs, attrs };
+}
+
+/**
+ * Predicate version of {@link parseAnnotationComment} — returns `true`
+ * iff the comment inner text (without `<!--` and `-->`) is a valid
+ * `slide` or `element` annotation rather than a speaker note.
+ */
+export function isAnnotationComment(inner: string): boolean {
+  return parseAnnotationComment(inner) !== null;
+}
 
 const VOID_TAGS = new Set([
   "area",
@@ -264,23 +417,188 @@ export function parseAttrString(input: string): AttrMap {
 }
 
 /**
+ * Find the exclusive end index of an inline backtick code span opening
+ * at `start` (with `tickLen` backticks), per CommonMark §6.1. Stops at
+ * a blank line (paragraph break) and returns `-1` if no matching
+ * closing backtick run of exact length `tickLen` exists.
+ */
+function findInlineCodeSpanEnd(
+  text: string,
+  start: number,
+  tickLen: number
+): number {
+  const len = text.length;
+  let i = start + tickLen;
+  while (i < len) {
+    const ch = text.charCodeAt(i);
+    if (ch === 10 /* \n */) {
+      // Blank line ends the paragraph, so an inline code span cannot cross it.
+      let k = i + 1;
+      while (k < len && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9)) {
+        k++;
+      }
+      if (k < len && text.charCodeAt(k) === 13 /* \r */) k++;
+      if (k < len && text.charCodeAt(k) === 10 /* \n */) {
+        return -1;
+      }
+      i++;
+      continue;
+    }
+    if (ch === 96 /* ` */) {
+      let runEnd = i + 1;
+      while (runEnd < len && text.charCodeAt(runEnd) === 96) runEnd++;
+      if (runEnd - i === tickLen) {
+        return runEnd;
+      }
+      i = runEnd;
+      continue;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/**
+ * Strip valid `<!-- slide ... -->` annotations from a non-fenced
+ * markdown segment while leaving inline code spans and non-annotation
+ * HTML comments untouched.
+ */
+function stripSlideAnnotationsFromProse(
+  segment: string,
+  attrs: AttrMap
+): string {
+  const len = segment.length;
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < len) {
+    const ch = segment.charCodeAt(i);
+
+    // Escaped backtick (`\``) outside code spans is literal text.
+    if (ch === 92 /* \ */ && i + 1 < len && segment.charCodeAt(i + 1) === 96) {
+      out.push(segment.slice(i, i + 2));
+      i += 2;
+      continue;
+    }
+
+    // Inline code span (any run of backticks with a matching closing run).
+    if (ch === 96 /* ` */) {
+      let runEnd = i + 1;
+      while (runEnd < len && segment.charCodeAt(runEnd) === 96) runEnd++;
+      const tickLen = runEnd - i;
+      const spanEnd = findInlineCodeSpanEnd(segment, i, tickLen);
+      if (spanEnd !== -1) {
+        out.push(segment.slice(i, spanEnd));
+        i = spanEnd;
+      } else {
+        out.push(segment.slice(i, runEnd));
+        i = runEnd;
+      }
+      continue;
+    }
+
+    // HTML comment — strip only if it strictly parses as a slide annotation.
+    if (ch === 60 /* < */ && segment.startsWith("<!--", i)) {
+      const closeIdx = segment.indexOf("-->", i + 4);
+      if (closeIdx !== -1) {
+        const inner = segment.slice(i + 4, closeIdx);
+        const parsed = parseAnnotationComment(inner);
+        if (parsed && parsed.kind === "slide") {
+          Object.assign(attrs, parsed.attrs);
+          i = closeIdx + 3;
+          continue;
+        }
+        out.push(segment.slice(i, closeIdx + 3));
+        i = closeIdx + 3;
+        continue;
+      }
+    }
+
+    out.push(segment[i]);
+    i++;
+  }
+
+  return out.join("").replace(/\n{3,}/g, "\n\n");
+}
+
+/**
  * Strip all `<!-- slide ... -->` markers from a slide's raw markdown
  * content. Returns the cleaned markdown and the merged attribute map
  * (multiple slide annotations on the same slide are merged left-to-right;
  * later wins for the same key).
+ *
+ * Fenced code blocks (backticks and tildes, respecting fence length) and
+ * inline backtick code spans are left completely untouched. Comments
+ * whose body is not a valid attribute list (such as prose speaker notes
+ * starting with lowercase `slide`) are also left untouched.
  */
 export function extractSlideAttrs(content: string): {
   content: string;
   attrs: AttrMap;
 } {
   const attrs: AttrMap = {};
-  const stripped = content.replace(SLIDE_ANNOTATION_RE, (_match, body: string) => {
-    Object.assign(attrs, parseAttrString(body));
-    return "";
-  });
-  // Collapse any blank-line runs left by stripping markers.
-  const cleaned = stripped.replace(/\n{3,}/g, "\n\n").trim();
-  return { content: cleaned, attrs };
+  const chunks: Array<{ fenced: boolean; text: string }> = [];
+  let proseBuf: string[] = [];
+  let fenceBuf: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+
+  const flushProse = (): void => {
+    if (proseBuf.length > 0) {
+      chunks.push({ fenced: false, text: proseBuf.join("\n") });
+      proseBuf = [];
+    }
+  };
+  const flushFence = (): void => {
+    if (fenceBuf.length > 0) {
+      chunks.push({ fenced: true, text: fenceBuf.join("\n") });
+      fenceBuf = [];
+    }
+  };
+
+  for (const line of content.split("\n")) {
+    if (fenceChar !== null) {
+      fenceBuf.push(line);
+      const closeMatch = FENCE_CLOSE_RE.exec(line);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        fenceChar = null;
+        fenceLen = 0;
+        flushFence();
+      }
+      continue;
+    }
+
+    const openMatch = FENCE_OPEN_RE.exec(line);
+    if (openMatch) {
+      const ch = openMatch[1][0] as "`" | "~";
+      const info = openMatch[2];
+      if (ch === "~" || !info.includes("`")) {
+        flushProse();
+        fenceChar = ch;
+        fenceLen = openMatch[1].length;
+        fenceBuf.push(line);
+        continue;
+      }
+    }
+
+    proseBuf.push(line);
+  }
+
+  flushProse();
+  flushFence();
+
+  const rebuilt = chunks
+    .map((chunk) =>
+      chunk.fenced ? chunk.text : stripSlideAnnotationsFromProse(chunk.text, attrs)
+    )
+    .join("\n")
+    .trim();
+
+  return { content: rebuilt, attrs };
 }
 
 interface OpenTagRecord {
@@ -331,11 +649,11 @@ export function applyElementAnnotations(html: string): string {
       const closeIdx = html.indexOf("-->", i + 4);
       if (closeIdx === -1) break;
       const commentEnd = closeIdx + 3;
-      const comment = html.slice(i, commentEnd);
-      const annMatch = ELEMENT_ANNOTATION_EXACT_RE.exec(comment);
+      const inner = html.slice(i + 4, closeIdx);
+      const parsed = parseAnnotationComment(inner);
 
-      if (annMatch) {
-        const attrs = parseAttrString(annMatch[1]);
+      if (parsed && parsed.kind === "element") {
+        const attrs = parsed.attrs;
         if (lastTarget !== null) {
           if (Object.keys(attrs).length > 0) {
             if (lastTarget.pendingAttrs.length === 0) {

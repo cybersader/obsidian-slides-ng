@@ -20,7 +20,7 @@
  *     line as a slide break, matching `parseDeck`'s behaviour.
  */
 
-import { parseAttrString } from "./annotations";
+import { isAnnotationComment, parseAnnotationComment } from "./annotations";
 import { peekFrontmatterFlag } from "./parseDeck";
 import { scanDeckSlides } from "./slideBoundaries";
 
@@ -195,7 +195,7 @@ function stripTrailingCr(line: string): string {
  * not speaker notes.
  */
 function isAnnotationContent(trimmedInner: string): boolean {
-  return /^(slide|element):?\s+\S/.test(trimmedInner);
+  return isAnnotationComment(trimmedInner);
 }
 
 /**
@@ -352,13 +352,11 @@ export function encodeNoteContent(raw: string): string {
     })
     .join("\n");
 
-  // 3. Escape leading lowercase `slide`/`element` annotation prefix
+  // 3. Escape a note that would otherwise be read as an annotation
   if (/^&(?:amp;)*#(?:115;lide|101;lement):?\s+\S/.test(out)) {
     out = "&amp;" + out.slice(1);
-  } else if (/^slide:?\s+\S/.test(out)) {
-    out = "&#115;" + out.slice(1);
-  } else if (/^element:?\s+\S/.test(out)) {
-    out = "&#101;" + out.slice(1);
+  } else if (isAnnotationComment(out)) {
+    out = (out.startsWith("slide") ? "&#115;" : "&#101;") + out.slice(1);
   }
 
   return out;
@@ -407,12 +405,10 @@ export function decodeNoteContent(encoded: string): string {
 function readSlideAttrNotes(comments: ScannedComment[]): string | undefined {
   let notes: string | undefined;
   for (const c of comments) {
-    const trimmed = c.rawInner.trim();
-    const m = /^slide:?\s+([^-][\s\S]*)$/.exec(trimmed);
-    if (!m) continue;
-    const attrs = parseAttrString(m[1]);
-    if (Object.prototype.hasOwnProperty.call(attrs, "notes")) {
-      notes = attrs.notes;
+    const parsed = parseAnnotationComment(c.rawInner);
+    if (parsed?.kind !== "slide") continue;
+    if (Object.prototype.hasOwnProperty.call(parsed.attrs, "notes")) {
+      notes = parsed.attrs.notes;
     }
   }
   return notes;
@@ -639,11 +635,9 @@ function stripSlideAttrNotes(
   const scan = scanSlideComments(rawLines, range);
   const targets: ScannedComment[] = [];
   for (const c of scan.comments) {
-    const trimmed = c.rawInner.trim();
-    const m = /^slide:?\s+([^-][\s\S]*)$/.exec(trimmed);
-    if (!m) continue;
-    const attrs = parseAttrString(m[1]);
-    if (Object.prototype.hasOwnProperty.call(attrs, "notes")) {
+    const parsed = parseAnnotationComment(c.rawInner);
+    if (parsed?.kind !== "slide") continue;
+    if (Object.prototype.hasOwnProperty.call(parsed.attrs, "notes")) {
       targets.push(c);
     }
   }
